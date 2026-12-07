@@ -16,13 +16,17 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bridge\PhpUnit\ClockMock;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\Cache;
 use Symfony\Component\HttpKernel\Event\ControllerArgumentsEvent;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\EventListener\CacheAttributeListener;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\HttpKernel\Tests\Fixtures\Controller\CacheAttributeController;
 
 #[Group('time-sensitive')]
@@ -382,6 +386,21 @@ class CacheAttributeListenerTest extends TestCase
         $this->assertSame('30', $response->headers->getCacheControlDirective('s-maxage'));
         $this->assertSame(30, $response->getMaxAge());
         $this->assertSame(['foobaz'], $response->getVary());
+    }
+
+    public function testConfiguredVaryIsAddedToTheVaryOfAnErrorResponse()
+    {
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber($this->listener);
+        $request = $this->createRequest(new Cache(vary: ['X-Tenant']));
+
+        $exceptionEvent = new ExceptionEvent($this->getKernel(), $request, HttpKernelInterface::MAIN_REQUEST, new NotFoundHttpException());
+        $dispatcher->dispatch($exceptionEvent, KernelEvents::EXCEPTION);
+
+        $response = new Response('', 404, ['Vary' => 'Accept']);
+        $dispatcher->dispatch($this->createEventMock($request, $response), KernelEvents::RESPONSE);
+
+        $this->assertSame(['Accept', 'X-Tenant'], $response->getVary());
     }
 
     public function testAttribute()

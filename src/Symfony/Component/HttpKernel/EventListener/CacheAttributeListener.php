@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\Cache;
 use Symfony\Component\HttpKernel\Event\ControllerArgumentsEvent;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 
@@ -120,9 +121,13 @@ class CacheAttributeListener implements EventSubscriberInterface
 
         unset($this->lastModified[$request]);
         unset($this->etags[$request]);
-        // Check if the response has a Vary header that should be considered, ignoring cases where
-        // it's only 'Accept-Language' and the request has the '_vary_by_language' attribute
-        $hasVary = ['Accept-Language'] === $response->getVary() ? !$request->attributes->get('_vary_by_language') : $response->hasVary();
+        // Check if the response has a Vary header set by the controller, ignoring the one of an error page
+        // and cases where it's only 'Accept-Language' and the request has the '_vary_by_language' attribute
+        $hasVary = match (true) {
+            $request->attributes->get('_cache_error') => false,
+            ['Accept-Language'] === $response->getVary() => !$request->attributes->get('_vary_by_language'),
+            default => $response->hasVary(),
+        };
         // Check if cache-control directive was set manually in cacheControl (not auto computed)
         $hasCacheControlDirective = new class($response->headers) extends HeaderBag {
             public function __construct(private parent $headerBag)
@@ -190,11 +195,20 @@ class CacheAttributeListener implements EventSubscriberInterface
         }
     }
 
+    /**
+     * Notes that the response will not come from the controller.
+     */
+    public function onKernelException(ExceptionEvent $event): void
+    {
+        $event->getRequest()->attributes->set('_cache_error', true);
+    }
+
     public static function getSubscribedEvents(): array
     {
         return [
             KernelEvents::CONTROLLER_ARGUMENTS => ['onKernelControllerArguments', 10],
             KernelEvents::RESPONSE => ['onKernelResponse', -10],
+            KernelEvents::EXCEPTION => ['onKernelException', 128],
         ];
     }
 
