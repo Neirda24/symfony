@@ -134,6 +134,9 @@ class TextDescriptor extends Descriptor
         $rawOutput = isset($options['raw_text']) && $options['raw_text'];
 
         $defaults = $route->getDefaults();
+        $variants = $defaults['_route_variants'] ?? null;
+        unset($defaults['_route_variants']);
+
         if (isset($defaults['_controller'])) {
             $controllerText = $this->formatCallable($defaults['_controller']);
             $defaults['_controller'] = $rawOutput ? $controllerText : $this->formatControllerLink($defaults['_controller'], $controllerText, $options['container'] ?? null);
@@ -156,6 +159,10 @@ class TextDescriptor extends Descriptor
 
         if ('' !== $route->getCondition()) {
             $tableRows[] = ['Condition', $route->getCondition()];
+        }
+
+        if (null !== $variants) {
+            $tableRows[] = ['Variants', $this->formatRouteVariants($variants)];
         }
 
         $table = new Table($this->getOutput());
@@ -647,6 +654,23 @@ class TextDescriptor extends Descriptor
         }
 
         $io->table($tableHeaders, $tableRows);
+    }
+
+    private function formatRouteVariants(array $variants): string
+    {
+        $lines = [];
+        foreach ($variants['routes'] as $name => $variant) {
+            $criteria = [];
+            foreach ($variant['criteria'] as $criterion => $values) {
+                // a string key maps a header to the regular expression its value must match
+                $values = array_map(static fn (int|string $key, string $value) => \is_string($key) ? $key.': '.$value : $value, array_keys($values), $values);
+                $criteria[] = $criterion.' '.implode(', ', $values);
+            }
+
+            $lines[] = \sprintf('%s (%s)', $name, [] !== $criteria ? implode('; ', $criteria) : 'any request');
+        }
+
+        return implode("\n", $lines);
     }
 
     private function formatRouterConfig(array $config): string
