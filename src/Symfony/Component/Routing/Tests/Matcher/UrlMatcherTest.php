@@ -1516,6 +1516,16 @@ class UrlMatcherTest extends TestCase
         $this->assertEquals(['_route' => 'index', '_query' => ['page' => 'home']], $this->getUrlMatcher($coll, new RequestContext(queryString: 'page=cart'))->match('/index.php'));
     }
 
+    public function testQueryInPath()
+    {
+        $coll = new RouteCollection();
+        $coll->add('products', new Route('/index.php?page=products'));
+        $coll->add('index', new Route('/index.php'));
+
+        $this->assertEquals(['_route' => 'products', '_query' => ['page' => 'products']], $this->getUrlMatcher($coll, new RequestContext(queryString: 'page=products'))->match('/index.php'));
+        $this->assertEquals(['_route' => 'index'], $this->getUrlMatcher($coll)->match('/index.php'));
+    }
+
     public function testQueryRequirementsOnDynamicRoute()
     {
         $coll = new RouteCollection();
