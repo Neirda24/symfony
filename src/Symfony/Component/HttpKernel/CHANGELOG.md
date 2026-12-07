@@ -4,6 +4,7 @@ CHANGELOG
 8.3
 ---
 
+ * Add `RouteVariantListener`, which switches the matched route to the variant that suits the request best once the firewall has run, and answers 406, 415, 403 or 404 when none does
  * Deprecate setting the `debug.error_handler.throw_at` parameter to a bit field that throws only some PHP errors
 
 8.2

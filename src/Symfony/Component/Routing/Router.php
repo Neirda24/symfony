@@ -139,7 +139,7 @@ class Router implements RouterInterface, RequestMatcherInterface
 
     public function getRouteCollection(): RouteCollection
     {
-        return $this->collection ??= $this->loader->load($this->resource, $this->options['resource_type']);
+        return $this->collection ??= RouteVariants::group($this->loader->load($this->resource, $this->options['resource_type']));
     }
 
     public function setContext(RequestContext $context): void

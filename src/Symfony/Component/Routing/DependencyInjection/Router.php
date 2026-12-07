@@ -24,6 +24,7 @@ use Symfony\Component\HttpKernel\CacheWarmer\WarmableInterface;
 use Symfony\Component\Routing\Exception\LogicException;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouteCollection;
+use Symfony\Component\Routing\RouteVariants;
 use Symfony\Component\Routing\Router as BaseRouter;
 use Symfony\Contracts\Service\ServiceSubscriberInterface;
 
@@ -81,6 +82,7 @@ final class Router extends BaseRouter implements WarmableInterface, ServiceSubsc
 
             $this->collection = $collection;
             $this->resolveParameters($this->collection);
+            RouteVariants::group($this->collection);
             $this->collection->addResource(new ContainerParametersResource($this->collectedParameters));
 
             try {

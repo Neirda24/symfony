@@ -1,0 +1,13 @@
+product:
+    path: /products/{id}
+    controller: Symfony\Bundle\SecurityBundle\Tests\Functional\RouteVariantsController::public
+
+product_admin:
+    path: /products/{id}
+    controller: Symfony\Bundle\SecurityBundle\Tests\Functional\RouteVariantsController::admin
+    options: { variant: { is_granted: ROLE_ADMIN } }
+
+report:
+    path: /report
+    controller: Symfony\Bundle\SecurityBundle\Tests\Functional\RouteVariantsController::admin
+    options: { variant: { is_granted: ROLE_ADMIN } }
