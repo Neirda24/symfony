@@ -5,6 +5,7 @@ CHANGELOG
 ---
 
  * Add `RouteVariantListener`, which switches the matched route to the variant that suits the request best once the firewall has run, and answers 406, 415, 403 or 404 when none does
+ * Make `RouteVariantListener` add to the `Vary` header of the response the headers the variants of its route depend on, and make the response private when one of them has an `is_granted` criterion
  * Deprecate setting the `debug.error_handler.throw_at` parameter to a bit field that throws only some PHP errors
 
 8.2

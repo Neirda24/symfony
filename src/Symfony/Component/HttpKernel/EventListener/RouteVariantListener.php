@@ -16,6 +16,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestMatcher\ContentTypeRequestMatcher;
 use Symfony\Component\HttpFoundation\RequestMatcher\HeaderRequestMatcher;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotAcceptableHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -23,16 +24,22 @@ use Symfony\Component\HttpKernel\Exception\UnsupportedMediaTypeHttpException;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
- * Switches the matched route to the variant of its resource that suits the request best, once the firewall has run.
+ * Switches the matched route to the variant of its resource that suits the request best, and tells caches what the choice depends on.
  */
 class RouteVariantListener implements EventSubscriberInterface
 {
+    /**
+     * @var \WeakMap<Request, array{headers: string[], private: bool}>
+     */
+    private \WeakMap $varies;
+
     /**
      * @param (\Closure(string): bool)|null $isGranted Checks an "is_granted" criterion against the current user
      */
     public function __construct(
         private ?\Closure $isGranted = null,
     ) {
+        $this->varies = new \WeakMap();
     }
 
     public function onKernelRequest(RequestEvent $event): void
@@ -44,7 +51,23 @@ class RouteVariantListener implements EventSubscriberInterface
         }
 
         $request->attributes->remove('_route_variants');
+        // set before selecting, so that the error responses vary too
+        $this->varies[$request] = $this->getVary($variants['routes']);
         $this->switchRoute($request, $variants, $this->select($request, $variants['routes']));
+    }
+
+    public function onKernelResponse(ResponseEvent $event): void
+    {
+        if (null === $vary = $this->varies[$event->getRequest()] ?? null) {
+            return;
+        }
+
+        if ([] !== $vary['headers']) {
+            $event->getResponse()->setVary($vary['headers'], false);
+        }
+        if (true === $vary['private']) {
+            $event->getResponse()->setPrivate();
+        }
     }
 
     /**
@@ -97,7 +120,34 @@ class RouteVariantListener implements EventSubscriberInterface
         return [
             // after the firewall, so that "is_granted" criteria know the user
             KernelEvents::REQUEST => [['onKernelRequest', 4]],
+            KernelEvents::RESPONSE => 'onKernelResponse',
         ];
+    }
+
+    /**
+     * @return array{headers: string[], private: bool}
+     */
+    private function getVary(array $routes): array
+    {
+        $headers = [];
+        $private = false;
+
+        foreach ($routes as $route) {
+            if (isset($route['criteria']['formats'])) {
+                $headers[] = 'Accept';
+            }
+            if (isset($route['criteria']['content_formats'])) {
+                $headers[] = 'Content-Type';
+            }
+            foreach ($route['criteria']['headers'] ?? [] as $key => $value) {
+                array_push($headers, ...(\is_string($key) ? [$key] : preg_split('/\s*,\s*/', $value)));
+            }
+            if (isset($route['criteria']['is_granted'])) {
+                $private = true;
+            }
+        }
+
+        return ['headers' => array_values(array_unique($headers)), 'private' => $private];
     }
 
     private function isRouteGranted(array $route): bool
