@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestMatcherInterface;
 
 /**
- * Checks the presence of HTTP headers in a Request.
+ * Checks the presence of HTTP headers in a Request, and that their values match regular expressions.
  *
  * @author Alexandre Daubois <alex.daubois@gmail.com>
  */
@@ -27,22 +27,43 @@ class HeaderRequestMatcher implements RequestMatcherInterface
     private array $headers;
 
     /**
-     * @param string[]|string $headers A header or a list of headers
-     *                                 Strings can contain a comma-delimited list of headers
+     * @var array<string, string>
+     */
+    private array $regexps = [];
+
+    /**
+     * @param array<int|string, string>|string $headers A header or a list of headers, a string key mapping a header to a regular expression its value must match
+     *                                                  Strings can contain a comma-delimited list of headers
      */
     public function __construct(array|string $headers)
     {
-        $this->headers = array_reduce((array) $headers, static fn (array $headers, string $header) => array_merge($headers, preg_split('/\s*,\s*/', $header)), []);
+        $names = [];
+        foreach ((array) $headers as $header => $value) {
+            if (\is_string($header)) {
+                $this->regexps[$header] = $value;
+                continue;
+            }
+
+            $names[] = $value;
+        }
+
+        $this->headers = array_reduce($names, static fn (array $headers, string $header) => array_merge($headers, preg_split('/\s*,\s*/', $header)), []);
     }
 
     public function matches(Request $request): bool
     {
-        if (!$this->headers) {
-            return true;
+        foreach ($this->headers as $header) {
+            if (false === $request->headers->has($header)) {
+                return false;
+            }
         }
 
-        foreach ($this->headers as $header) {
-            if (!$request->headers->has($header)) {
+        foreach ($this->regexps as $header => $regexp) {
+            if (null === $value = $request->headers->get($header)) {
+                return false;
+            }
+            // "s" and "D" make "." and "$" read newlines the same way as the router
+            if (1 !== preg_match('{'.$regexp.'}sD', $value)) {
                 return false;
             }
         }
