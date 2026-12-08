@@ -13,9 +13,11 @@ namespace Symfony\Bundle\FrameworkBundle\Tests\Console\Descriptor;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Console\Descriptor\TextDescriptor;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\ErrorHandler\ErrorRenderer\FileLinkFormatter;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
+use Symfony\Component\Routing\RouteVariants;
 
 class TextDescriptorTest extends AbstractDescriptorTestCase
 {
@@ -53,6 +55,24 @@ class TextDescriptorTest extends AbstractDescriptorTestCase
     {
         static::$fileLinkFormatter = new FileLinkFormatter('myeditor://open?file=%f&line=%l');
         $this->assertDescription($expectedDescription, $route);
+    }
+
+    public function testDescribeRouteVariants()
+    {
+        $routes = new RouteCollection();
+        $routes->add('product_json', new Route('/products/{id}', options: ['variant' => ['formats' => 'json']]));
+        $routes->add('product_v2', new Route('/products/{id}', options: ['variant' => ['formats' => ['html', 'xml'], 'headers' => ['X-Api-Version' => '^2$', 'X-Tenant']]]));
+        $routes->add('product', new Route('/products/{id}'));
+        RouteVariants::group($routes);
+
+        $output = new BufferedOutput();
+        (new TextDescriptor())->describe($output, $routes->get('product_json'), ['name' => 'product_json']);
+        $display = $output->fetch();
+
+        $this->assertStringNotContainsString('_route_variants', $display);
+        $this->assertMatchesRegularExpression('/\| Variants +\| product_json \(formats json\)/', $display);
+        $this->assertStringContainsString('product_v2 (formats html, xml; headers X-Api-Version: ^2$, X-Tenant)', $display);
+        $this->assertStringContainsString('product (any request)', $display);
     }
 
     public function testDescribeRouteCollectionWithControllerLink()

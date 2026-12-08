@@ -5,6 +5,7 @@ CHANGELOG
 ---
 
  * Add the `framework.secrets.algorithm` option and the `$algorithm` argument of `SodiumVault` to create post-quantum X-Wing keys
+ * Make `debug:router` list the variants of a route and their criteria
 
 8.2
 ---

@@ -20,8 +20,14 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\EventListener\RouteVariantListener;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\Routing\Exception\InvalidArgumentException;
 use Symfony\Component\Routing\Matcher\TraceableUrlMatcher;
+use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouterInterface;
+use Symfony\Component\Routing\RouteVariants;
 
 /**
  * A console command to test route matching.
@@ -51,6 +57,8 @@ class RouterMatchCommand extends Command
                 new InputOption('method', null, InputOption::VALUE_REQUIRED, 'Set the HTTP method'),
                 new InputOption('scheme', null, InputOption::VALUE_REQUIRED, 'Set the URI scheme (usually http or https)'),
                 new InputOption('host', null, InputOption::VALUE_REQUIRED, 'Set the URI host'),
+                new InputOption('header', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Set a request header, as "Name: value"'),
+                new InputOption('grant', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Consider an attribute granted to the user when picking a route variant'),
             ])
             ->setHelp(<<<'EOF'
                 The <info>%command.name%</info> shows which routes match a given request and which don't and for what reason:
@@ -60,6 +68,10 @@ class RouterMatchCommand extends Command
                 or
 
                   <info>%command.invocation% /foo --method POST --scheme https --host symfony.com --verbose</info>
+
+                When the matching route has variants, it also shows the one that serves the request:
+
+                  <info>%command.invocation% /products/42 --header "Accept: application/json" --grant ROLE_ADMIN</info>
 
                 EOF
             )
@@ -86,7 +98,13 @@ class RouterMatchCommand extends Command
             $matcher->addExpressionLanguageProvider($provider);
         }
 
-        $traces = $matcher->getTraces($input->getArgument('path_info'));
+        $request = null;
+        if (class_exists(Request::class)) {
+            $request = $this->createRequest($context, $input->getArgument('path_info'), $input->getOption('header'));
+            $traces = $matcher->getTracesForRequest($request);
+        } else {
+            $traces = $matcher->getTraces($input->getArgument('path_info'));
+        }
 
         $io->newLine();
 
@@ -97,8 +115,18 @@ class RouterMatchCommand extends Command
             } elseif (TraceableUrlMatcher::ROUTE_MATCHES == $trace['level']) {
                 $io->success(\sprintf('Route "%s" matches', $trace['name']));
 
+                $name = $trace['name'];
+                $variants = $this->router->getRouteCollection()->get($name)?->getDefault(RouteVariants::DEFAULT);
+
+                if (null !== $variants) {
+                    $name = $this->selectVariant($io, $request, $variants, $input->getOption('grant'));
+                }
+                if (null === $name) {
+                    return 1;
+                }
+
                 $routerDebugCommand = $this->getApplication()->find('debug:router');
-                $routerDebugCommand->run(new ArrayInput(['name' => $trace['name']]), $output);
+                $routerDebugCommand->run(new ArrayInput(['name' => $name]), $output);
 
                 $matches = true;
             } elseif ($input->getOption('verbose')) {
@@ -113,6 +141,52 @@ class RouterMatchCommand extends Command
         }
 
         return 0;
+    }
+
+    /**
+     * @param string[] $headers
+     */
+    private function createRequest(RequestContext $context, string $pathInfo, array $headers): Request
+    {
+        $request = Request::create($context->getScheme().'://'.$context->getHost().$context->getBaseUrl().$pathInfo, $context->getMethod(), $context->getParameters(), [], [], [
+            'SCRIPT_FILENAME' => $context->getBaseUrl(),
+            'SCRIPT_NAME' => $context->getBaseUrl(),
+        ]);
+
+        foreach ($headers as $header) {
+            if (false === str_contains($header, ':')) {
+                throw new InvalidArgumentException(\sprintf('The header "%s" must be given as "Name: value".', $header));
+            }
+
+            [$name, $value] = explode(':', $header, 2);
+            $request->headers->set(trim($name), trim($value));
+        }
+
+        return $request;
+    }
+
+    /**
+     * @param string[] $grants
+     */
+    private function selectVariant(SymfonyStyle $io, ?Request $request, array $variants, array $grants): ?string
+    {
+        if (null === $request || false === class_exists(RouteVariantListener::class)) {
+            $io->note('Picking the variant of a route requires the HttpFoundation and HttpKernel components.');
+
+            return $variants['anchor'];
+        }
+
+        try {
+            $name = (new RouteVariantListener(static fn (string $attribute) => \in_array($attribute, $grants, true)))->select($request, $variants['routes']);
+        } catch (HttpExceptionInterface $e) {
+            $io->error(\sprintf('None of its variants serves the request (%d): %s', $e->getStatusCode(), $e->getMessage()));
+
+            return null;
+        }
+
+        $io->success(\sprintf('Variant "%s" serves the request', $name));
+
+        return $name;
     }
 }
 
