@@ -7,6 +7,8 @@ CHANGELOG
  * Make `PdoSessionHandler` create the lifetime and time columns as 64-bit integers on MySQL, PostgreSQL and SQL Server, so that sessions can expire after January 2038
  * Reject a `Cookie` with a `__Http-` or `__Host-Http-` prefix unless its attributes satisfy the prefix requirements
  * Add `Request::negotiateFormat()` to pick, among the formats a response can be sent in, the one the `Accept` header prefers
+ * Allow `HeaderRequestMatcher` and `QueryParameterRequestMatcher` to check values against regular expressions, keyed by header or parameter name
+ * Add `AcceptRequestMatcher` and `ContentTypeRequestMatcher` to match a request on the formats its `Accept` and `Content-Type` headers allow
 
 8.2
 ---

@@ -50,6 +50,25 @@ class QueryParameterRequestMatcherTest extends TestCase
         $this->assertSame($matches, $matcher->matches(Request::create($uri)));
     }
 
+    #[DataProvider('getDataForRegexps')]
+    public function testRegexps(array $parameters, string $uri, bool $matches)
+    {
+        $matcher = new QueryParameterRequestMatcher($parameters);
+
+        $this->assertSame($matches, $matcher->matches(Request::create($uri)));
+    }
+
+    public static function getDataForRegexps(): \Generator
+    {
+        yield 'Matching value' => [['page' => '^products$'], 'https://example.com?page=products', true];
+        yield 'Unanchored regex' => [['page' => 'product'], 'https://example.com?page=products', true];
+        yield 'Value not matching' => [['page' => '^products$'], 'https://example.com?page=orders', false];
+        yield 'Missing parameter' => [['page' => '^products$'], 'https://example.com', false];
+        yield 'Array value' => [['page' => '^products$'], 'https://example.com?page[]=products', false];
+        yield 'Mixed with names' => [['foo', 'page' => '^\d+$'], 'https://example.com?foo=&page=2', true];
+        yield 'Mixed with a missing name' => [['foo', 'page' => '^\d+$'], 'https://example.com?page=2', false];
+    }
+
     public static function getDataForParameterNames(): \Generator
     {
         yield ['authorizationCode', 'https://example.com?authorizationCode=abc', true];
