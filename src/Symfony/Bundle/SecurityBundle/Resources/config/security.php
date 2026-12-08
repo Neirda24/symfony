@@ -88,6 +88,12 @@ return static function (ContainerConfigurator $container) {
         ->alias(UserAuthorizationCheckerInterface::class, 'security.authorization_checker')
         ->alias(GuestAuthorizationCheckerInterface::class, 'security.authorization_checker')
 
+        ->set('security.route_variant_listener.is_granted', \Closure::class)
+            ->factory([\Closure::class, 'fromCallable'])
+            ->args([
+                [service('security.authorization_checker'), 'isGranted'],
+            ])
+
         ->set('security.token_storage', UsageTrackingTokenStorage::class)
             ->args([
                 service('security.untracked_token_storage'),
