@@ -185,6 +185,11 @@ Process
    Commands that wait for data on their standard input with epoll can hang, for example Python scripts that use `loop.connect_read_pipe()` from `asyncio`.
    Call `setInput('')` to keep the pipe
 
+Routing
+-------
+
+ * A `?` in the path of a route now starts its query: `/index.php?page=products` matches and generates the `page=products` query, instead of an encoded `%3F` in the path.
+
 Validator
 ---------
 

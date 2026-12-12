@@ -615,14 +615,15 @@ class UrlGeneratorTest extends TestCase
 
     public function testUrlEncoding()
     {
-        $expectedPath = '/app.php/@:%5B%5D/%28%29*%27%22%20+,;-._~%26%24%3C%3E|%7B%7D%25%5C%5E%60!%3Ffoo=bar%23id'
+        $expectedPath = '/app.php/@:%5B%5D/%28%29*%27%22%20+,;-._~%26%24%3C%3E|%7B%7D%25%5C%5E%60!foo=bar%23id'
             .'/@:%5B%5D/%28%29*%27%22%20+,;-._~%26%24%3C%3E|%7B%7D%25%5C%5E%60!%3Ffoo=bar%23id'
             .'?query=@:%5B%5D/%28%29*%27%22%20%2B,;-._~%26%24%3C%3E%7C%7B%7D%25%5C%5E%60!?foo%3Dbar%23id';
 
         // This tests the encoding of reserved characters that are used for delimiting of URI components (defined in RFC 3986)
         // and other special ASCII chars. These chars are tested as static text path, variable path and query param.
+        // The static text path has no "?", which starts the query of the route.
         $chars = '@:[]/()*\'" +,;-._~&$<>|{}%\\^`!?foo=bar#id';
-        $routes = $this->getRoutes('test', new Route("/$chars/{varpath}", [], ['varpath' => '.+']));
+        $routes = $this->getRoutes('test', new Route('/'.str_replace('?', '', $chars).'/{varpath}', [], ['varpath' => '.+']));
         $this->assertSame($expectedPath, $this->getGenerator($routes)->generate('test', [
             'varpath' => $chars,
             'query' => $chars,
@@ -1526,6 +1527,13 @@ class UrlGeneratorTest extends TestCase
         $this->assertSame('/app.php/index.php?page=products', $generator->generate('products'));
         $this->assertSame('/app.php/index.php?page=categories&sort=asc', $generator->generate('products', ['page' => 'categories', 'sort' => 'asc']));
         $this->assertSame('/app.php/index.php?page=categories', $generator->generate('products', ['_query' => ['page' => 'categories']]));
+    }
+
+    public function testGenerateWithQueryInPath()
+    {
+        $generator = $this->getGenerator($this->getRoutes('products', new Route('/index.php?page=products')));
+
+        $this->assertSame('/app.php/index.php?page=products', $generator->generate('products'));
     }
 
     public function testGenerateWithMissingQueryRequirement()

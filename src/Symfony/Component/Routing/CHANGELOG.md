@@ -6,6 +6,7 @@ CHANGELOG
 
  * Add the `_query` requirement to match a route only when the request carries query parameters that match the given regexes
  * Add `RequestContext::getQueryParameters()`
+ * Read the query of a route from its path, as in `/index.php?page=products`
 
 8.2
 ---
