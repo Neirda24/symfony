@@ -153,10 +153,22 @@ class ConfigDebugCommand extends AbstractConfigCommand
     private function convertToFormat(mixed $config, string $format): string
     {
         return match ($format) {
-            'txt', 'yaml' => Yaml::dump($config, 10),
+            'txt', 'yaml' => Yaml::dump(self::replaceBackedEnums($config), 10),
             'json' => json_encode($config, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_INVALID_UTF8_SUBSTITUTE),
             default => throw new InvalidArgumentException(\sprintf('Supported formats are "%s".', implode('", "', $this->getAvailableFormatOptions()))),
         };
+    }
+
+    /**
+     * Replaces the backed enums by their value, which is how the config files write them.
+     */
+    private static function replaceBackedEnums(mixed $config): mixed
+    {
+        if ($config instanceof \BackedEnum) {
+            return $config->value;
+        }
+
+        return \is_array($config) ? array_map(self::replaceBackedEnums(...), $config) : $config;
     }
 
     private function compileContainer(): ContainerBuilder

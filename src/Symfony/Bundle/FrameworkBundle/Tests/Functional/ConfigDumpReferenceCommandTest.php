@@ -61,6 +61,19 @@ use Symfony\Component\Workflow\WorkflowBundle;
 #[Group('functional')]
 class ConfigDumpReferenceCommandTest extends AbstractWebTestCase
 {
+    public function testDumpBackedEnumDefaultWithItsValue()
+    {
+        if (!class_exists(WebhookBundle::class)) {
+            self::markTestSkipped('The Webhook component is not installed.');
+        }
+
+        $tester = $this->createCommandTester(true);
+        $ret = $tester->execute(['name' => 'webhook']);
+
+        $this->assertSame(0, $ret, 'Returns 0 in case of success');
+        $this->assertMatchesRegularExpression('/^ +signature_format: +legacy # One of "legacy"; "standard"; "transitional"/m', $tester->getDisplay());
+    }
+
     #[BackupGlobals(true)]
     #[TestWith([true])]
     #[TestWith([false])]

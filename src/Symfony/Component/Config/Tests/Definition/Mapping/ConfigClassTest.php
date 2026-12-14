@@ -66,7 +66,7 @@ class ConfigClassTest extends TestCase
                 ratio:                0.5
                 debug:                false
                 dsn:                  null
-                mode:                 !php/enum Symfony\Component\Config\Tests\Fixtures\Mapping\Mode::Fast # One of "fast"; "safe"
+                mode:                 fast # One of "fast"; "safe"
                 hosts:
 
                     # Default:

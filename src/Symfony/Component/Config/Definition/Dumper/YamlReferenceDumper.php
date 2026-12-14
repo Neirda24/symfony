@@ -94,7 +94,7 @@ class YamlReferenceDumper
             }
         } elseif ($node instanceof EnumNode) {
             $comments[] = 'One of '.$node->getPermissibleValues('; ');
-            $default = $node->hasDefaultValue() ? Inline::dump($node->getDefaultValue()) : '~';
+            $default = $node->hasDefaultValue() ? self::dumpValue($node->getDefaultValue()) : '~';
         } else {
             $default = '~';
 
@@ -108,7 +108,7 @@ class YamlReferenceDumper
                         $default = '[]';
                     }
                 } else {
-                    $default = Inline::dump($default);
+                    $default = self::dumpValue($default);
                 }
             }
         }
@@ -160,7 +160,7 @@ class YamlReferenceDumper
             $this->writeLine('# '.$message.':', $depth * 4 + 4);
 
             array_walk_recursive($defaultArray, static function (&$value) {
-                $value = Inline::dump($value);
+                $value = self::dumpValue($value);
             });
             $this->writeArray($defaultArray, $depth + 1);
         }
@@ -172,7 +172,7 @@ class YamlReferenceDumper
 
             $this->writeLine('# '.$message.':', $depth * 4 + 4);
 
-            $this->writeArray(array_map(Inline::dump(...), $example), $depth + 1, true);
+            $this->writeArray(array_map(self::dumpValue(...), $example), $depth + 1, true);
         }
 
         if ($children) {
@@ -180,6 +180,14 @@ class YamlReferenceDumper
                 $this->writeNode($childNode, $node, $depth + 1, $node instanceof PrototypedArrayNode && !$node->getKeyAttribute());
             }
         }
+    }
+
+    /**
+     * Dumps a value as a config file writes it, which is the value of a backed enum.
+     */
+    private static function dumpValue(mixed $value): string
+    {
+        return Inline::dump($value instanceof \BackedEnum ? $value->value : $value);
     }
 
     /**
