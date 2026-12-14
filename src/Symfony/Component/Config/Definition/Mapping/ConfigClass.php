@@ -154,7 +154,7 @@ final class ConfigClass
     /**
      * Walks a processed configuration as hydrate() does, but lets env placeholders through and creates each object with $instantiate.
      *
-     * @param \Closure(class-string, array<string, mixed>, bool): object $instantiate Receives the class, the values by member name, and whether they are constructor arguments
+     * @param \Closure(class-string, array<array-key, mixed>, bool, array{class-string, string}|null): object $instantiate Receives the class, the values by member name or the arguments by position, whether they are arguments rather than properties, and the static method that creates the object instead of its constructor
      */
     public function map(array $config, \Closure $instantiate, string $path = ''): object
     {
@@ -612,7 +612,7 @@ final class ConfigClass
         }
 
         if ($instantiate) {
-            return $instantiate($class, $values, null !== (new \ReflectionClass($class))->getConstructor());
+            return $instantiate($class, $values, null !== (new \ReflectionClass($class))->getConstructor(), null);
         }
 
         if ($envValues = array_filter($values, static fn (mixed $value) => $value instanceof EnvValue)) {
@@ -644,18 +644,9 @@ final class ConfigClass
             return null;
         }
 
-        if ($instantiate && \is_string($value) && BaseNode::isPlaceholder($value)) {
-            // the env var is resolved by the instantiated code, with the type of its processor
-            return $value;
-        }
-
         $nullable = $type instanceof NullableType;
         if ($nullable) {
             $type = $type->getWrappedType();
-        }
-
-        if ($type instanceof EnumType) {
-            return \is_string($value) && BaseNode::isPlaceholder($value) ? self::createEnvValue($path, $class, $member) : $value;
         }
 
         if (null !== $member->node?->types && self::isClassType($type) && \is_array($value)) {
@@ -663,7 +654,16 @@ final class ConfigClass
         }
 
         if (null !== $factory = self::getValueFactory($type, $member->node)) {
-            return self::hydrateValueObject($factory[0], $value, $path, $class, $member);
+            return $instantiate ? self::mapValueObject($factory, $value, $path, $class, $member, $type, $instantiate) : self::hydrateValueObject($factory[0], $value, $path, $class, $member);
+        }
+
+        if (\is_string($value) && BaseNode::isPlaceholder($value)) {
+            // the instantiated code resolves the env var with its processor, which gives the value its type
+            return $instantiate || $type->accepts($value) ? $value : self::createEnvValue($path, $class, $member);
+        }
+
+        if ($type instanceof EnumType) {
+            return $value;
         }
 
         if ($type instanceof ArrayShapeType && \is_array($value)) {
@@ -705,10 +705,6 @@ final class ConfigClass
 
         if ($type->accepts($value)) {
             return $value;
-        }
-
-        if (\is_string($value) && BaseNode::isPlaceholder($value)) {
-            return self::createEnvValue($path, $class, $member);
         }
 
         $e = new InvalidConfigurationException(\sprintf('Invalid type for path "%s". Expected "%s", but got "%s".', $path, $type, get_debug_type($value)));
@@ -1198,7 +1194,10 @@ final class ConfigClass
         $name = (null !== $member->node->typeKey ? $value[$member->node->typeKey] ?? null : null) ?? array_key_first(array_intersect_key($value, $types));
 
         if (null === $name) {
-            return $member->hasDefault ? $member->default : null;
+            $default = $member->hasDefault ? $member->default : null;
+
+            // the instantiated code creates the default object as it creates a configured one
+            return $instantiate && \is_object($default) ? self::hydrateClass($default::class, self::dehydrate($default), $path, $instantiate) : $default;
         }
 
         return self::hydrateClass($types[$name], $value[$name] ?? [], $path.'.'.$name, $instantiate);
@@ -1238,9 +1237,9 @@ final class ConfigClass
     }
 
     /**
-     * Returns the factory that creates a value object from a scalar, and the type of the node of the scalar.
+     * Returns the factory that creates a value object from a scalar, the type of the node of the scalar, and the class and the method the factory calls.
      *
-     * @return array{\Closure(mixed): object, 'string'|'integer'|'float'|'boolean'|'scalar'}|null
+     * @return array{\Closure(mixed): object, 'string'|'integer'|'float'|'boolean'|'scalar', array{class-string, string}}|null
      */
     private static function getValueFactory(Type $type, ?Node $node): ?array
     {
@@ -1258,16 +1257,20 @@ final class ConfigClass
             }
 
             $closure = '__construct' === $factory ? static fn (mixed $value): object => new $class($value) : $method->getClosure();
+            $callable = \is_array($factory) ? $factory : [$class, $factory];
         } elseif (\in_array($class, [\DateTimeInterface::class, \DateTimeImmutable::class, \DateTime::class, \DateTimeZone::class, \DateInterval::class], true)) {
+            $created = \DateTimeInterface::class === $class ? \DateTimeImmutable::class : $class;
+
             return [match ($class) {
                 \DateTimeZone::class => static fn (string $value) => new \DateTimeZone($value),
                 \DateInterval::class => static fn (string $value) => str_starts_with($value, 'P') ? new \DateInterval($value) : \DateInterval::createFromDateString($value),
                 \DateTime::class => static fn (string $value) => new \DateTime($value),
                 default => static fn (string $value) => new \DateTimeImmutable($value),
-            }, 'string'];
+            }, 'string', [$created, '__construct']];
         } elseif (method_exists($class, 'fromString') && ($method = new \ReflectionMethod($class, 'fromString'))->isStatic() && $method->isPublic()) {
             // the convention of value objects such as Uuid or Dsn
             $closure = $method->getClosure();
+            $callable = [$class, 'fromString'];
         } else {
             return null;
         }
@@ -1280,7 +1283,7 @@ final class ConfigClass
             'float' => 'float',
             'bool' => 'boolean',
             default => 'scalar',
-        }];
+        }, $callable];
     }
 
     private static function hydrateValueObject(\Closure $factory, mixed $value, string $path, string $class, Member $member): mixed
@@ -1297,6 +1300,27 @@ final class ConfigClass
 
             throw $e;
         }
+    }
+
+    /**
+     * Describes a value object with $instantiate, as the call of its factory with the scalar of its node.
+     *
+     * @param array{\Closure(mixed): object, string, array{class-string, string}} $factory
+     */
+    private static function mapValueObject(array $factory, mixed $value, string $path, string $class, Member $member, ObjectType $type, \Closure $instantiate): object
+    {
+        [$create, , [$factoryClass, $method]] = $factory;
+
+        if (!\is_string($value) || !BaseNode::isPlaceholder($value)) {
+            // a value known while the container is compiled is checked by its factory
+            self::hydrateValueObject($create, $value, $path, $class, $member);
+
+            if (\DateInterval::class === $factoryClass && \is_string($value) && !str_starts_with($value, 'P')) {
+                $method = 'createFromDateString';
+            }
+        }
+
+        return '__construct' === $method ? $instantiate($factoryClass, [$value], true, null) : $instantiate($type->getClassName(), [$value], true, [$factoryClass, $method]);
     }
 
     /**

@@ -63,15 +63,24 @@ final class ConfigServices
     }
 
     /**
-     * @param class-string         $class
-     * @param array<string, mixed> $values
+     * @param class-string                     $class
+     * @param array<array-key, mixed>          $values  The values by member name, or the arguments of a value object by position
+     * @param array{class-string, string}|null $factory
      */
-    private static function createDefinition(string $class, array $values, bool $constructor): Definition
+    private static function createDefinition(string $class, array $values, bool $arguments, ?array $factory): Definition
     {
         $definition = new Definition($class);
 
+        if (null !== $factory) {
+            $definition->setFactory($factory);
+        }
+
         foreach ($values as $name => $value) {
-            $constructor ? $definition->setArgument('$'.$name, $value) : $definition->setProperty($name, $value);
+            match (true) {
+                \is_int($name) => $definition->setArgument($name, $value),
+                $arguments => $definition->setArgument('$'.$name, $value),
+                default => $definition->setProperty($name, $value),
+            };
         }
 
         return $definition;

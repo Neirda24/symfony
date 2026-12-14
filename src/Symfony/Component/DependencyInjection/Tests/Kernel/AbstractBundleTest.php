@@ -13,12 +13,14 @@ namespace Symfony\Component\DependencyInjection\Tests\Kernel;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\BundleExtension;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TransportConfig;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\PoolConfig;
 
 class AbstractBundleTest extends TestCase
 {
@@ -98,6 +100,37 @@ class AbstractBundleTest extends TestCase
         $this->assertTrue($container->hasDefinition('transport'));
     }
 
+    public function testTheConfigServiceReceivesTheValuesOfEnvVarsWithTheirTypes()
+    {
+        $bundle = new PoolBundle();
+        $container = new ContainerBuilder();
+        $container->setParameter('kernel.environment', 'test');
+        $container->registerExtension($bundle->getContainerExtension());
+        $container->loadFromExtension('pool', [
+            'size' => '%env(int:POOL_SIZE)%',
+            'timezone' => '%env(POOL_TIMEZONE)%',
+            'idle_timeout' => '%env(POOL_IDLE_TIMEOUT)%',
+        ]);
+        $container->setAlias('pool_config', PoolConfig::class)->setPublic(true);
+        $container->compile();
+
+        // loadConfig() receives its object while the container is compiled, before the env vars have values
+        $this->assertInstanceOf(PoolConfig::class, $bundle->config);
+
+        eval('?>'.(new PhpDumper($container))->dump(['class' => $class = 'AbstractBundleTest_PoolContainer']));
+        $_ENV += ['POOL_SIZE' => '25', 'POOL_TIMEZONE' => 'Europe/Paris', 'POOL_IDLE_TIMEOUT' => 'PT30S'];
+
+        try {
+            $config = (new $class())->get('pool_config');
+        } finally {
+            unset($_ENV['POOL_SIZE'], $_ENV['POOL_TIMEZONE'], $_ENV['POOL_IDLE_TIMEOUT']);
+        }
+
+        $this->assertSame(25, $config->size);
+        $this->assertEquals(new \DateTimeZone('Europe/Paris'), $config->timezone);
+        $this->assertEquals(new \DateInterval('PT30S'), $config->idleTimeout);
+    }
+
     public function testBuildHook()
     {
         $bundle = new BuildBundle();
@@ -136,6 +169,16 @@ class LoadConfigBundle extends AbstractBundle implements TypedConfigExtensionInt
     {
         $this->config = $config;
         $container->services()->set('transport', \stdClass::class)->args([$config->dsn]);
+    }
+}
+
+class PoolBundle extends AbstractBundle implements TypedConfigExtensionInterface
+{
+    public ?PoolConfig $config = null;
+
+    public function loadConfig(PoolConfig $config): void
+    {
+        $this->config = $config;
     }
 }
 
