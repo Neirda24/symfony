@@ -11,10 +11,12 @@
 
 namespace Symfony\Component\DependencyInjection\Extension;
 
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\Config\Loader\DelegatingLoader;
 use Symfony\Component\Config\Loader\LoaderResolver;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Loader\ClosureLoader;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\Loader\DirectoryLoader;
@@ -49,6 +51,39 @@ trait ExtensionTrait
             $instanceof = [];
             $bundleLoader->registerAliasesForSinglyImplementedInterfaces();
         }
+    }
+
+    /**
+     * Calls the loadConfig() method of a TypedConfigExtensionInterface subject, with the configuration as an instance of the class of its first parameter if it asks for one.
+     */
+    private function executeConfigLoader(object $subject, array $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
+    {
+        if (!$subject instanceof TypedConfigExtensionInterface) {
+            if (method_exists($subject, 'loadConfig')) {
+                trigger_deprecation('symfony/dependency-injection', '8.3', 'The "%s::loadConfig()" method will be called with the configuration of the "%s" extension in 9.0. Implement "%s" to opt in now, or rename the method.', $subject::class, $this->getAlias(), TypedConfigExtensionInterface::class);
+            }
+
+            return;
+        }
+
+        $parameters = (new \ReflectionMethod($subject, 'loadConfig'))->getParameters();
+        $arguments = [];
+
+        if ($configClass = ConfigClass::ofSubject($subject)) {
+            ConfigServices::register($configClass, $config, $container, $this->getAlias());
+            $arguments[] = $configClass->hydrate($config, $this->getAlias());
+            array_shift($parameters);
+        }
+
+        foreach ($parameters as $parameter) {
+            $arguments[] = match ((string) $parameter->getType()) {
+                ContainerConfigurator::class => $configurator,
+                ContainerBuilder::class => $container,
+                default => throw new LogicException(\sprintf('The parameter "$%s" of "%s::loadConfig()" must be typed with "%s" or "%s".', $parameter->name, $subject::class, ContainerConfigurator::class, ContainerBuilder::class)),
+            };
+        }
+
+        $subject->loadConfig(...$arguments);
     }
 
     private function createContainerLoader(ContainerBuilder $container, ?string $env, bool $prepend): DelegatingLoader

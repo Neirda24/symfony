@@ -259,6 +259,10 @@ class XmlReferenceDumper
      */
     private function writeValue(mixed $value): string
     {
+        if ($value instanceof \BackedEnum) {
+            $value = $value->value;
+        }
+
         if ('%%%%not_defined%%%%' === $value) {
             return '';
         }

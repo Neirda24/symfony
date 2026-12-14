@@ -22,6 +22,7 @@ use Symfony\Component\DependencyInjection\Compiler\RemoveBuildParametersPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
+use Symfony\Component\DependencyInjection\Extension\ConfigClassExtension;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\ClosureLoader;
 use Symfony\Component\DependencyInjection\Loader\Configurator\AbstractConfigurator;
@@ -363,6 +364,12 @@ trait KernelTrait
 
         if ($this instanceof ExtensionInterface) {
             $container->registerExtension($this);
+        }
+        for ($class = new \ReflectionObject($this); $class; $class = $class->getParentClass()) {
+            foreach ($class->getAttributes(AppConfig::class) as $attribute) {
+                $appConfig = $attribute->newInstance();
+                $container->registerExtension(new ConfigClassExtension($appConfig->alias, $appConfig->class));
+            }
         }
         if ($this instanceof CompilerPassInterface) {
             $container->addCompilerPass($this, PassConfig::TYPE_BEFORE_OPTIMIZATION, -10000);

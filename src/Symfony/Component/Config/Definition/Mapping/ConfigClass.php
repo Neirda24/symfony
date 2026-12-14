@@ -1,0 +1,1512 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\Component\Config\Definition\Mapping;
+
+use PHPStan\PhpDocParser\Parser\PhpDocParser;
+use Symfony\Component\Config\Definition\ArrayNode;
+use Symfony\Component\Config\Definition\Attribute\Node;
+use Symfony\Component\Config\Definition\BaseNode;
+use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
+use Symfony\Component\Config\Definition\Builder\ExprBuilder;
+use Symfony\Component\Config\Definition\Builder\NodeBuilder;
+use Symfony\Component\Config\Definition\Builder\NodeDefinition;
+use Symfony\Component\Config\Definition\Builder\NumericNodeDefinition;
+use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\NodeInterface;
+use Symfony\Component\Config\Definition\PrototypedArrayNode;
+use Symfony\Component\Config\Loader\ParamConfigurator;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\TypeInfo\Type;
+use Symfony\Component\TypeInfo\Type\ArrayShapeType;
+use Symfony\Component\TypeInfo\Type\BackedEnumType;
+use Symfony\Component\TypeInfo\Type\BuiltinType;
+use Symfony\Component\TypeInfo\Type\CollectionType;
+use Symfony\Component\TypeInfo\Type\EnumType;
+use Symfony\Component\TypeInfo\Type\NullableType;
+use Symfony\Component\TypeInfo\Type\ObjectType;
+use Symfony\Component\TypeInfo\Type\UnionType;
+use Symfony\Component\TypeInfo\TypeContext\TypeContextFactory;
+use Symfony\Component\TypeInfo\TypeIdentifier;
+use Symfony\Component\TypeInfo\TypeResolver\StringTypeResolver;
+use Symfony\Component\TypeInfo\TypeResolver\TypeResolver;
+
+/**
+ * Derives a configuration tree from a class, and creates instances of the class from processed configurations.
+ *
+ * @template T of object
+ */
+final class ConfigClass
+{
+    private const SCALARS = [TypeIdentifier::BOOL, TypeIdentifier::TRUE, TypeIdentifier::FALSE, TypeIdentifier::INT, TypeIdentifier::FLOAT, TypeIdentifier::STRING];
+
+    /**
+     * @var array<class-string, list<Member>>
+     */
+    private static array $members = [];
+    private static TypeResolver $typeResolver;
+
+    /**
+     * @var array<class-string, true>
+     */
+    private array $classesBeingConfigured = [];
+
+    /**
+     * @param class-string<T> $class
+     */
+    public function __construct(
+        private readonly string $class,
+    ) {
+    }
+
+    /**
+     * Returns the class that the public loadConfig() method of a subject implementing TypedConfigExtensionInterface receives first, if it receives a configuration.
+     *
+     * @return self<object>|null
+     */
+    public static function ofSubject(object $subject): ?self
+    {
+        if (!$subject instanceof TypedConfigExtensionInterface) {
+            return null;
+        }
+
+        if (!method_exists($subject, 'loadConfig') || !($method = new \ReflectionMethod($subject, 'loadConfig'))->isPublic() || $method->isStatic()) {
+            throw new \LogicException(\sprintf('The "%s" class implements "%s", so it must declare a public non-static "loadConfig()" method.', $subject::class, TypedConfigExtensionInterface::class));
+        }
+
+        if (!$parameter = $method->getParameters()[0] ?? null) {
+            return null;
+        }
+
+        $type = $parameter->getType();
+
+        if (!$type instanceof \ReflectionNamedType || $type->isBuiltin()) {
+            throw new \LogicException(\sprintf('The first parameter of "%s::loadConfig()" must be typed with the configuration class.', $subject::class));
+        }
+
+        // a bundle without configuration asks only for the objects that load services
+        return \in_array($type->getName(), [ContainerConfigurator::class, ContainerBuilder::class], true) ? null : new self($type->getName());
+    }
+
+    /**
+     * @return class-string<T>
+     */
+    public function getClass(): string
+    {
+        return $this->class;
+    }
+
+    /**
+     * @return TreeBuilder<'array'>
+     */
+    public function createTreeBuilder(string $name): TreeBuilder
+    {
+        $treeBuilder = new TreeBuilder($name);
+        $this->configure($treeBuilder->getRootNode());
+
+        return $treeBuilder;
+    }
+
+    /**
+     * Creates an array node to append to a tree that is not derived from a class.
+     */
+    public function createNode(string $name): ArrayNodeDefinition
+    {
+        $node = new ArrayNodeDefinition($name);
+        $this->configure($node);
+
+        return $node;
+    }
+
+    /**
+     * Adds to the node the children derived from the members of the class.
+     */
+    public function configure(ArrayNodeDefinition $node): void
+    {
+        $this->configureClass($node, $this->class, null, true);
+    }
+
+    /**
+     * Creates an instance of the class from a processed configuration.
+     *
+     * @param string $path The path of the processed configuration, for error messages
+     *
+     * @return T
+     *
+     * @throws InvalidConfigurationException when the configuration cannot fill the class
+     */
+    public function hydrate(array $config, string $path = ''): object
+    {
+        return self::hydrateClass($this->class, $config, $path);
+    }
+
+    /**
+     * Walks a processed configuration as hydrate() does, but lets env placeholders through and creates each object with $instantiate.
+     *
+     * @param \Closure(class-string, array<array-key, mixed>, bool, array{class-string, string}|null): object $instantiate Receives the class, the values by member name or the arguments by position, whether they are arguments rather than properties, and the static method that creates the object instead of its constructor
+     */
+    public function map(array $config, \Closure $instantiate, string $path = ''): object
+    {
+        return self::hydrateClass($this->class, $config, $path, $instantiate);
+    }
+
+    /**
+     * Turns an instance into the configuration it stands for without the members that hold their default, or a Partial into the members it states.
+     *
+     * @param T|Partial<T> $config
+     *
+     * @throws InvalidConfigurationException when the object does not match its configuration class
+     */
+    public function toArray(object $config): array
+    {
+        $class = $config instanceof Partial ? $config->class : $config::class;
+
+        if (!is_a($class, $this->class, true)) {
+            throw new \InvalidArgumentException(\sprintf('Expected an instance of "%s" or a partial one, got "%s".', $this->class, $config instanceof Partial ? 'Partial<'.$class.'>' : get_debug_type($config)));
+        }
+
+        // the tree gives the defaults that the members are compared to, which hooks can set apart from the ones of the class
+        $node = (new self($class))->createTreeBuilder('config')->buildTree();
+
+        return $config instanceof Partial ? self::exportPartial($config, $node) : self::exportObject($config, null, $node);
+    }
+
+    /**
+     * @param class-string $class
+     * @param string|null  $keyFromMap The key of the member that the hydration fills with the key of the map holding the instance
+     * @param bool         $toggled    Whether the node already has the "enabled" child of a section that can be enabled or disabled
+     */
+    private function configureClass(ArrayNodeDefinition $node, string $class, ?object $defaults, bool $requirable, ?string $keyFromMap = null, bool $toggled = false): void
+    {
+        if (isset($this->classesBeingConfigured[$class])) {
+            throw new \LogicException(\sprintf('The configuration class "%s" cannot contain itself: a configuration tree is finite.', $class));
+        }
+
+        $this->classesBeingConfigured[$class] = true;
+
+        try {
+            foreach (self::getMembers($class) as $member) {
+                if ($toggled && 'enabled' === $member->key) {
+                    continue;
+                }
+
+                $this->appendMember($node, $class, $member, $defaults, $requirable && $member->key !== $keyFromMap);
+            }
+
+            self::applyClassAttribute($node, $class);
+        } finally {
+            unset($this->classesBeingConfigured[$class]);
+        }
+    }
+
+    private function appendMember(ArrayNodeDefinition $parent, string $class, Member $member, ?object $defaults, bool $requirable): void
+    {
+        [$hasDefault, $default] = null !== $defaults ? self::readMember($defaults, $member) : [false, null];
+
+        if (!$hasDefault) {
+            $hasDefault = $member->hasDefault;
+            $default = $member->default;
+        }
+
+        if (null !== $member->node?->definition) {
+            $this->appendDefinedMember($parent, $class, $member, $hasDefault, $default, $requirable);
+
+            return;
+        }
+
+        $type = $member->type;
+        $nullable = $type instanceof NullableType;
+        $innerType = $nullable ? $type->getWrappedType() : $type;
+        $children = $parent->children();
+
+        if ($this->appendTypedMember($children, $class, $member, $innerType, $hasDefault, $default, $requirable)) {
+            return;
+        }
+
+        if ($innerType instanceof ObjectType && !$innerType instanceof EnumType) {
+            $objectClass = $innerType->getClassName();
+            $node = $children->arrayNode($member->key);
+
+            if (!$nullable) {
+                $this->configureClass($node, $objectClass, $default instanceof $objectClass ? $default : null, $requirable);
+
+                if ($hasDefault) {
+                    $node->addDefaultsIfNotSet();
+                } elseif ($requirable) {
+                    $node->isRequired();
+                }
+            } elseif ($hasDefault && null === $default) {
+                // the members are checked when the section is enabled, as a disabled section is finalized with its defaults
+                $node->canBeEnabled();
+                $this->configureClass($node, $objectClass, null, false, toggled: true);
+            } elseif ($default instanceof $objectClass) {
+                $node->canBeDisabled();
+                $this->configureClass($node, $objectClass, $default, false, toggled: true);
+            } else {
+                throw new \LogicException(\sprintf('The nullable member "%s::$%s" must default to null, to be disabled by default, or to an instance, to be enabled by default.', $class, $member->name));
+            }
+
+            self::applyNodeAttribute($node, $member, $class);
+
+            return;
+        }
+
+        if ($innerType instanceof CollectionType) {
+            $node = $children->arrayNode($member->key, $member->node?->singular);
+            $this->configurePrototype($node, $innerType, $member, $class);
+        } else {
+            $node = self::createLeaf($children, $member->key, $innerType, $member) ?? throw self::createUnmappableTypeException($class, $member);
+        }
+
+        if ($hasDefault) {
+            $node->defaultValue(self::describeMemberValue($member, $default));
+        } elseif ($requirable) {
+            $node->isRequired();
+        }
+
+        self::applyNodeAttribute($node, $member, $class);
+    }
+
+    /**
+     * @param Refinement|null $refinement The refinement of the collection, the one of the member by default
+     */
+    private function configurePrototype(ArrayNodeDefinition $node, CollectionType $type, ?Member $member, string $class, ?Refinement $refinement = null): void
+    {
+        $valueType = $type->getCollectionValueType();
+        $keyAttribute = $member?->node?->keyAttribute;
+        $itemRefinement = ($refinement ?? $member?->refinement)?->items;
+        $prototype = null;
+
+        if ($valueType instanceof NullableType) {
+            $valueType = $valueType->getWrappedType();
+        }
+
+        if (!$type->isList()) {
+            // the keys of a map are data, not names of options
+            $node->normalizeKeys(false);
+        }
+
+        if (null !== $keyAttribute) {
+            if ($type->isList()) {
+                throw new \LogicException(\sprintf('The member "%s::$%s" names the key attribute "%s", but only a map has keys.', $class, $member->name, $keyAttribute));
+            }
+
+            // an item that declares the key attribute keeps it, and gets it from the key of the map when it does not set it
+            $node->useAttributeAsKey($keyAttribute, !self::declaresKey($valueType, $keyAttribute));
+        }
+
+        if (null !== $member?->node?->types && self::isClassType($valueType)) {
+            $this->configureVariants($node->arrayPrototype(), $valueType, $member, $class, null, true);
+        } elseif (null !== $factory = self::getValueFactory($valueType, $member?->node)) {
+            $prototype = $node->prototype($factory[1]);
+        } elseif ($valueType instanceof ArrayShapeType) {
+            $this->configureShape($node->arrayPrototype(), $valueType, [], $class, $member?->name ?? '');
+        } elseif ($valueType instanceof ObjectType && !$valueType instanceof EnumType) {
+            $this->configureClass($node->arrayPrototype(), $valueType->getClassName(), null, true, $keyAttribute);
+        } elseif ($valueType instanceof CollectionType) {
+            $this->configurePrototype($prototype = $node->arrayPrototype(), $valueType, null, $class, $itemRefinement);
+        } elseif (null !== $values = $itemRefinement?->values) {
+            $prototype = $node->enumPrototype()->values($values);
+        } elseif ($valueType instanceof EnumType) {
+            $node->enumPrototype()->enumFqcn($valueType->getClassName());
+        } elseif ($valueType instanceof BuiltinType && TypeIdentifier::MIXED === $valueType->getTypeIdentifier()) {
+            $node->variablePrototype();
+        } elseif ($valueType instanceof BuiltinType && \in_array($identifier = $valueType->getTypeIdentifier(), self::SCALARS, true)) {
+            $prototype = $node->prototype(match ($identifier) {
+                TypeIdentifier::INT => 'integer',
+                TypeIdentifier::FLOAT => 'float',
+                TypeIdentifier::STRING => 'string',
+                default => 'boolean',
+            });
+        } elseif (self::isScalarUnion($valueType)) {
+            $prototype = $node->scalarPrototype();
+        } else {
+            throw new \LogicException(\sprintf('The type "%s" of the items of "%s::$%s" cannot be mapped to a configuration node.', $valueType, $class, $member?->name));
+        }
+
+        if ($prototype && $itemRefinement) {
+            self::applyRefinement($prototype, $itemRefinement);
+        }
+    }
+
+    private static function declaresKey(Type $type, string $key): bool
+    {
+        if (!$type instanceof ObjectType || $type instanceof EnumType) {
+            return false;
+        }
+
+        foreach (self::getMembers($type->getClassName()) as $member) {
+            if ($key === $member->key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function createLeaf(NodeBuilder $children, string $key, Type $type, ?Member $member = null): ?NodeDefinition
+    {
+        if (null !== $values = $member?->node?->values ?? $member?->refinement?->values) {
+            return $children->enumNode($key)->values($values);
+        }
+
+        if ($type instanceof EnumType) {
+            return $children->enumNode($key)->enumFqcn($type->getClassName());
+        }
+
+        if (self::isScalarUnion($type)) {
+            return $children->scalarNode($key);
+        }
+
+        if (!$type instanceof BuiltinType) {
+            return null;
+        }
+
+        return match ($type->getTypeIdentifier()) {
+            TypeIdentifier::STRING => $children->stringNode($key),
+            TypeIdentifier::INT => $children->integerNode($key),
+            TypeIdentifier::FLOAT => $children->floatNode($key),
+            TypeIdentifier::BOOL, TypeIdentifier::TRUE, TypeIdentifier::FALSE => $children->booleanNode($key),
+            TypeIdentifier::MIXED => $children->variableNode($key),
+            default => null,
+        };
+    }
+
+    private static function applyNodeAttribute(NodeDefinition $node, Member $member, string $class): void
+    {
+        if ($member->refinement) {
+            self::applyRefinement($node, $member->refinement);
+        }
+
+        if (!$attribute = $member->node) {
+            return;
+        }
+
+        if (null !== $attribute->info) {
+            $node->info($attribute->info);
+        }
+
+        if (null !== $attribute->example) {
+            $node->example($attribute->example);
+        }
+
+        if (null !== $attribute->docUrl) {
+            $node->docUrl($attribute->docUrl);
+        }
+
+        if ($attribute->resolvesAtCompileTime) {
+            $node->resolvesAtCompileTime();
+        }
+
+        if ($attribute->cannotBeEmpty) {
+            $node->cannotBeEmpty();
+        }
+
+        if (null !== $attribute->min || null !== $attribute->max) {
+            if (!$node instanceof NumericNodeDefinition) {
+                throw new \LogicException(\sprintf('Only a number can have a minimum or a maximum, but "%s::$%s" is of type "%s".', $class, $member->name, $member->type));
+            }
+
+            if (null !== $attribute->min) {
+                $node->min($attribute->min);
+            }
+
+            if (null !== $attribute->max) {
+                $node->max($attribute->max);
+            }
+        }
+
+        if (null !== $deprecated = $attribute->deprecated) {
+            $node->setDeprecated(...$deprecated);
+        }
+
+        if ($attribute->acceptAndWrap) {
+            if (!$node instanceof ArrayNodeDefinition) {
+                throw new \LogicException(\sprintf('Only a list, a map or a class can accept and wrap other types, but "%s::$%s" is of type "%s".', $class, $member->name, $member->type));
+            }
+
+            $node->acceptAndWrap($attribute->acceptAndWrap, $attribute->wrapKey);
+        }
+
+        self::applyHooks($node, $attribute, $class, $member->name);
+    }
+
+    /**
+     * Appends the node that the definition hook of a member returns; the member still decides the default and how the value is hydrated.
+     */
+    private function appendDefinedMember(ArrayNodeDefinition $parent, string $class, Member $member, bool $hasDefault, mixed $default, bool $requirable): void
+    {
+        $subject = \sprintf('%s::$%s', $class, $member->name);
+
+        if (null !== $member->node->keyAttribute) {
+            throw new \LogicException(\sprintf('The member "%s" has a definition hook, which must set the key attribute of the node itself.', $subject));
+        }
+
+        [$definition] = self::resolveHook($member->node->definition, $class, $subject);
+        $node = $definition($member->key);
+
+        if (!$node instanceof NodeDefinition || $node !== ($parent->append($node)->getChildNodeDefinitions()[$member->key] ?? null)) {
+            throw new \LogicException(\sprintf('The definition hook of "%s" must return a node definition named "%s", "%s" returned.', $subject, $member->key, get_debug_type($node)));
+        }
+
+        if (null !== $member->node->singular) {
+            $parent->fixXmlConfig($member->node->singular, $member->key);
+        }
+
+        if (!$hasDefault) {
+            if ($requirable) {
+                $node->isRequired();
+            }
+        } elseif ($member->type instanceof ObjectType && !$member->type instanceof EnumType && null === self::getValueFactory($member->type, $member->node)) {
+            // as for a derived node, the children of the node give the defaults of a class
+            $node->addDefaultsIfNotSet();
+        } else {
+            $node->defaultValue(self::describeMemberValue($member, $default));
+        }
+
+        self::applyNodeAttribute($node, $member, $class);
+    }
+
+    /**
+     * Applies the #[Node] attribute of a class to its node, wherever the class is used, before the attribute of the member holding it.
+     *
+     * @param class-string $class
+     */
+    private static function applyClassAttribute(ArrayNodeDefinition $node, string $class): void
+    {
+        if (!$attribute = ((new \ReflectionClass($class))->getAttributes(Node::class)[0] ?? null)?->newInstance()) {
+            return;
+        }
+
+        foreach (['name', 'singular', 'keyAttribute', 'min', 'max', 'definition', 'values', 'listOf', 'mapOf', 'types', 'typeKey', 'factory'] as $option) {
+            if (null !== $attribute->$option) {
+                throw new \LogicException(\sprintf('The "%s" option of the #[Node] attribute of the class "%s" describes a member: declare it on the members of this type.', $option, $class));
+            }
+        }
+
+        if ($attribute->cannotBeEmpty) {
+            throw new \LogicException(\sprintf('The "cannotBeEmpty" option of the #[Node] attribute of the class "%s" describes a member: declare it on the members of this type.', $class));
+        }
+
+        self::applyNodeAttribute($node, new Member('', '', Type::object($class), false, null, $attribute), $class);
+    }
+
+    /**
+     * @param string $memberName The member the attribute is declared on, empty for a class
+     */
+    private static function applyHooks(NodeDefinition $node, Node $attribute, string $class, string $memberName): void
+    {
+        $subject = '' === $memberName ? $class : \sprintf('%s::$%s', $class, $memberName);
+
+        if (null !== $attribute->normalize) {
+            [$normalizer, $reflection] = self::resolveHook($attribute->normalize, $class, $subject);
+            $parameter = $reflection->getParameters()[0] ?? throw new \LogicException(\sprintf('The normalization hook of "%s" must take the value to normalize as its first parameter.', $subject));
+            $type = $parameter->hasType() ? (self::$typeResolver ??= TypeResolver::create())->resolve($parameter) : Type::mixed();
+
+            // the first expression normalizes the values its parameter accepts, the next ones declare its other types to the dumpers
+            foreach (self::getAcceptedTypes($type) as $i => $acceptedType) {
+                $expr = $node->beforeNormalization();
+
+                if (0 < $i) {
+                    $expr->ifTrue(static fn (): bool => false)->then(static fn (mixed $v): mixed => $v);
+                } elseif (ExprBuilder::TYPE_ANY === $acceptedType) {
+                    $expr->always($normalizer);
+                } else {
+                    $expr->ifTrue(static fn (mixed $v): bool => $type->accepts($v))->then($normalizer);
+                }
+
+                $expr->allowedTypes = $acceptedType;
+            }
+        }
+
+        if (null !== $attribute->configure) {
+            self::resolveHook($attribute->configure, $class, $subject)[0]($node);
+        }
+    }
+
+    /**
+     * @param string|array{class-string, string}|\Closure $hook  A static method of the class, given by name, or a callable
+     * @param class-string                                $class
+     *
+     * @return array{\Closure, \ReflectionFunctionAbstract}
+     */
+    private static function resolveHook(string|array|\Closure $hook, string $class, string $subject): array
+    {
+        if ($hook instanceof \Closure) {
+            return [$hook, new \ReflectionFunction($hook)];
+        }
+
+        try {
+            $method = match (true) {
+                \is_array($hook) => new \ReflectionMethod(...$hook),
+                str_contains($hook, '::') => \ReflectionMethod::createFromMethodName($hook),
+                default => new \ReflectionMethod($class, $hook),
+            };
+        } catch (\ReflectionException|\ArgumentCountError|\TypeError $e) {
+            throw new \LogicException(\sprintf('The hook "%s" of "%s" must be a static method: "%s"', \is_array($hook) ? implode('::', $hook) : $hook, $subject, $e->getMessage()), 0, $e);
+        }
+
+        if (!$method->isStatic()) {
+            throw new \LogicException(\sprintf('The hook "%s::%s()" of "%s" must be static, as it runs before the class has any instance.', $method->class, $method->name, $subject));
+        }
+
+        // a private method can be a hook, so that hooks are not part of the API of the class
+        return [$method->getClosure(), $method];
+    }
+
+    /**
+     * @return non-empty-list<ExprBuilder::TYPE_*>
+     */
+    private static function getAcceptedTypes(Type $type): array
+    {
+        $acceptedTypes = [];
+        foreach ($type instanceof UnionType ? $type->getTypes() : [$type] as $innerType) {
+            $acceptedTypes[] = match (true) {
+                $innerType instanceof BackedEnumType => ExprBuilder::TYPE_BACKED_ENUM,
+                $innerType instanceof CollectionType, $innerType->isIdentifiedBy(TypeIdentifier::ARRAY, TypeIdentifier::ITERABLE) => ExprBuilder::TYPE_ARRAY,
+                $innerType->isIdentifiedBy(TypeIdentifier::STRING) => ExprBuilder::TYPE_STRING,
+                $innerType->isIdentifiedBy(TypeIdentifier::INT) => ExprBuilder::TYPE_INT,
+                $innerType->isIdentifiedBy(TypeIdentifier::BOOL, TypeIdentifier::TRUE, TypeIdentifier::FALSE) => ExprBuilder::TYPE_BOOL,
+                $innerType->isIdentifiedBy(TypeIdentifier::NULL) => ExprBuilder::TYPE_NULL,
+                default => ExprBuilder::TYPE_ANY,
+            };
+        }
+
+        // a hook that accepts any value is declared once, so that it is the expression that normalizes
+        return \in_array(ExprBuilder::TYPE_ANY, $acceptedTypes, true) ? [ExprBuilder::TYPE_ANY] : array_values(array_unique($acceptedTypes));
+    }
+
+    /**
+     * @param class-string $class
+     */
+    private static function hydrateClass(string $class, array $config, string $path, ?\Closure $instantiate = null): object
+    {
+        $values = [];
+
+        foreach (self::getMembers($class) as $member) {
+            $memberPath = '' === $path ? $member->key : $path.'.'.$member->key;
+
+            if (!\array_key_exists($member->key, $config)) {
+                if ($member->hasDefault) {
+                    continue;
+                }
+
+                $e = new InvalidConfigurationException(\sprintf('The child config "%s" under "%s" must be configured.', $member->key, $path));
+                $e->setPath($path);
+
+                throw $e;
+            }
+
+            $values[$member->name] = self::hydrateValue($member->type, $config[$member->key], $memberPath, $class, $member, $member->node?->keyAttribute, $instantiate);
+        }
+
+        if ($instantiate) {
+            return $instantiate($class, $values, null !== (new \ReflectionClass($class))->getConstructor(), null);
+        }
+
+        if ($envValues = array_filter($values, static fn (mixed $value) => $value instanceof EnvValue)) {
+            return self::createLazyInstance($class, $values, $envValues, $path);
+        }
+
+        try {
+            if ((new \ReflectionClass($class))->getConstructor()) {
+                return new $class(...$values);
+            }
+
+            $object = new $class();
+            foreach ($values as $name => $value) {
+                $object->$name = $value;
+            }
+
+            return $object;
+        } catch (\Exception|\TypeError|\ValueError $e) {
+            $e = new InvalidConfigurationException(\sprintf('Invalid configuration for path "%s": ', $path).$e->getMessage(), 0, $e);
+            $e->setPath($path);
+
+            throw $e;
+        }
+    }
+
+    private static function hydrateValue(Type $type, mixed $value, string $path, string $class, Member $member, ?string $keyAttribute = null, ?\Closure $instantiate = null): mixed
+    {
+        if (null === $value && $type->isNullable()) {
+            return null;
+        }
+
+        $nullable = $type instanceof NullableType;
+        if ($nullable) {
+            $type = $type->getWrappedType();
+        }
+
+        if (null !== $member->node?->types && self::isClassType($type) && \is_array($value)) {
+            return self::hydrateVariant($value, $path, $member, $instantiate);
+        }
+
+        if (null !== $factory = self::getValueFactory($type, $member->node)) {
+            return $instantiate ? self::mapValueObject($factory, $value, $path, $class, $member, $type, $instantiate) : self::hydrateValueObject($factory[0], $value, $path, $class, $member);
+        }
+
+        if (\is_string($value) && BaseNode::isPlaceholder($value)) {
+            // the instantiated code resolves the env var with its processor, which gives the value its type
+            return $instantiate || $type->accepts($value) ? $value : self::createEnvValue($path, $class, $member);
+        }
+
+        if ($type instanceof EnumType) {
+            return $value;
+        }
+
+        if ($type instanceof ArrayShapeType && \is_array($value)) {
+            return self::hydrateShape($type, $value, $path, $class, $member, $instantiate);
+        }
+
+        if ($type instanceof ObjectType && \is_array($value)) {
+            // a section that can be enabled or disabled is null when it is disabled
+            if ($nullable && false === ($value['enabled'] ?? true)) {
+                return null;
+            }
+
+            return self::hydrateClass($type->getClassName(), $value, $path, $instantiate);
+        }
+
+        if ($type instanceof CollectionType && \is_array($value)) {
+            $itemType = $type->getCollectionValueType();
+            $injectsKey = null !== $keyAttribute && self::declaresKey($itemType instanceof NullableType ? $itemType->getWrappedType() : $itemType, $keyAttribute);
+
+            foreach ($value as $key => $item) {
+                if ($injectsKey && \is_array($item)) {
+                    $item[$keyAttribute] ??= $key;
+                }
+
+                $value[$key] = self::hydrateValue($itemType, $item, $path.'.'.$key, $class, $member, instantiate: $instantiate);
+
+                // a collection holding an env var is known at runtime only, as a whole
+                if ($value[$key] instanceof EnvValue) {
+                    return $value[$key];
+                }
+            }
+
+            return $value;
+        }
+
+        if (\is_int($value) && $type instanceof BuiltinType && TypeIdentifier::FLOAT === $type->getTypeIdentifier()) {
+            return (float) $value;
+        }
+
+        if ($type->accepts($value)) {
+            return $value;
+        }
+
+        $e = new InvalidConfigurationException(\sprintf('Invalid type for path "%s". Expected "%s", but got "%s".', $path, $type, get_debug_type($value)));
+        $e->setPath($path);
+
+        throw $e;
+    }
+
+    /**
+     * Turns a default value into the array the configuration tree describes.
+     */
+    private static function dehydrate(mixed $value): mixed
+    {
+        if (\is_array($value)) {
+            return array_map(self::dehydrate(...), $value);
+        }
+
+        if (!\is_object($value) || $value instanceof \UnitEnum) {
+            return $value;
+        }
+
+        $array = [];
+        foreach (self::getMembers($value::class) as $member) {
+            [$readable, $memberValue] = self::readMember($value, $member);
+
+            if (!$readable) {
+                throw new \LogicException(\sprintf('The default value of type "%s" cannot be described by the configuration tree, as its member "$%s" cannot be read.', $value::class, $member->name));
+            }
+
+            if (null !== $described = self::describeTypedMember($member, $memberValue)) {
+                $array[$member->key] = $described[0];
+
+                continue;
+            }
+
+            $array[$member->key] = self::dehydrate($memberValue);
+
+            if ($member->type instanceof NullableType && $member->type->getWrappedType() instanceof ObjectType && !$member->type->getWrappedType() instanceof EnumType) {
+                $array[$member->key] = null === $memberValue ? ['enabled' => false] : ['enabled' => true] + $array[$member->key];
+            }
+        }
+
+        return $array;
+    }
+
+    /**
+     * @param ArrayNode|null $node The node of the class in the tree, whose defaults the members are compared to
+     */
+    private static function exportObject(object $object, ?object $defaults, ?ArrayNode $node): array
+    {
+        $children = $node?->getChildren() ?? [];
+        $array = [];
+
+        foreach (self::getMembers($object::class) as $member) {
+            [$readable, $value] = self::readMember($object, $member);
+
+            if (!$readable) {
+                throw new InvalidConfigurationException(\sprintf('The object of type "%s" cannot be turned into a configuration, as its member "$%s" cannot be read.', $object::class, $member->name));
+            }
+
+            [$hasDefault, $default] = null !== $defaults ? self::readMember($defaults, $member) : [false, null];
+
+            if (!$hasDefault) {
+                $hasDefault = $member->hasDefault;
+                $default = $member->default;
+            }
+
+            $child = $children[$member->key] ?? null;
+            $exported = self::exportMember($member, $value, $default, $child, true);
+
+            if (!$hasDefault || !self::holdsDefault($member, $value, $default, $exported, $child)) {
+                $array[$member->key] = $exported;
+            }
+        }
+
+        return $array;
+    }
+
+    private static function exportPartial(Partial $partial, ?ArrayNode $node): array
+    {
+        $members = array_column(self::getMembers($partial->class), null, 'name');
+        $children = $node?->getChildren() ?? [];
+        $array = [];
+
+        foreach ($partial->values as $name => $value) {
+            if (!$member = $members[$name] ?? null) {
+                throw new InvalidConfigurationException(\sprintf('The configuration class "%s" has no member "$%s", it has "$%s".', $partial->class, $name, implode('", "$', array_keys($members))));
+            }
+
+            $array[$member->key] = self::exportMember($member, $value, $member->default, $children[$member->key] ?? null, false);
+        }
+
+        return $array;
+    }
+
+    /**
+     * @param bool $sparse Whether the value is a member of an instance, which states all its members, rather than of a Partial
+     */
+    private static function exportMember(Member $member, mixed $value, mixed $default, ?NodeInterface $node, bool $sparse): mixed
+    {
+        $nullable = $member->type instanceof NullableType;
+        $type = $nullable ? $member->type->getWrappedType() : $member->type;
+
+        if (null === $value) {
+            return $nullable && self::isSection($member) ? ['enabled' => false] : null;
+        }
+
+        if (null !== $member->node?->types && self::isClassType($type)) {
+            return self::exportVariant($member, $value, $default, $node);
+        }
+
+        if (null !== $factory = self::getValueFactory($type, $member->node)) {
+            return \is_array($value) || $value instanceof ParamConfigurator ? self::exportValue($value) : self::describeValueObject($value, $factory[1]);
+        }
+
+        if ($type instanceof CollectionType && \is_array($value)) {
+            $itemType = $type->getCollectionValueType();
+            $item = new Member($member->name, $member->key, $itemType instanceof NullableType ? $itemType->getWrappedType() : $itemType, false, null, $member->node);
+            $prototype = $node instanceof PrototypedArrayNode ? $node->getPrototype() : null;
+
+            foreach ($value as $key => $itemValue) {
+                $value[$key] = self::exportMember($item, $itemValue, null, $prototype, true);
+            }
+
+            return $value;
+        }
+
+        if (!self::isSection($member)) {
+            return self::exportValue($value);
+        }
+
+        $class = $type->getClassName();
+        $section = $node instanceof ArrayNode ? $node : null;
+
+        if ($value instanceof Partial && is_a($value->class, $class, true)) {
+            $array = self::exportPartial($value, $section);
+        } elseif ($value instanceof $class) {
+            $array = self::exportObject($value, $default instanceof $class ? $default : null, $section);
+        } else {
+            return self::exportValue($value);
+        }
+
+        // enabling a section that is enabled by default is no statement of the object
+        return $nullable && (!$sparse || null === $default) ? ['enabled' => true] + $array : $array;
+    }
+
+    /**
+     * Turns the value of a polymorphic member into the configuration of its type, under the key of the type.
+     */
+    private static function exportVariant(Member $member, mixed $value, mixed $default, ?NodeInterface $node): mixed
+    {
+        if (!\is_object($value) || $value instanceof ParamConfigurator) {
+            return self::exportValue($value);
+        }
+
+        $class = $value instanceof Partial ? $value->class : $value::class;
+
+        if (false === $name = array_search($class, $member->node->types, true)) {
+            throw new InvalidConfigurationException(\sprintf('The class "%s" has no key in #[Node(types: [...])] of the member "$%s".', $class, $member->name));
+        }
+
+        $variant = $node instanceof ArrayNode ? $node->getChildren()[$name] ?? null : null;
+        $variant = $variant instanceof ArrayNode ? $variant : null;
+        $array = [$name => $value instanceof Partial ? self::exportPartial($value, $variant) : self::exportObject($value, $default instanceof $class ? $default : null, $variant)];
+
+        return $array + (null !== $member->node->typeKey ? [$member->node->typeKey => $name] : []);
+    }
+
+    private static function exportValue(mixed $value): mixed
+    {
+        if (\is_array($value)) {
+            // an item left to the configurations this one is merged with is no statement
+            return array_map(self::exportValue(...), array_filter($value, static fn (mixed $item): bool => NotSet::Value !== $item));
+        }
+
+        if (!\is_object($value) || $value instanceof \UnitEnum || $value instanceof \Stringable || $value instanceof \Closure) {
+            return $value;
+        }
+
+        // no member types the object, so it is compared to the defaults of its own class
+        return (new self($value instanceof Partial ? $value->class : $value::class))->toArray($value);
+    }
+
+    /**
+     * Tells whether a member of an instance holds the value it gets when no configuration sets it, the default of the class and of its node.
+     */
+    private static function holdsDefault(Member $member, mixed $value, mixed $default, mixed $exported, ?NodeInterface $node): bool
+    {
+        if (self::isSection($member)) {
+            // the members of a section are compared one by one, and a section enabled by default is enabled by no statement
+            return null === $value ? null === $default : [] === $exported;
+        }
+
+        if (!self::same($value, $default)) {
+            return false;
+        }
+
+        // a hook can give the node another default than the class, which the processed configuration then holds
+        return !$node?->hasDefaultValue() || self::describeMemberValue($member, $value) === $node->getDefaultValue();
+    }
+
+    private static function same(mixed $a, mixed $b): bool
+    {
+        if (\is_object($a) && \is_object($b) && !$a instanceof \UnitEnum) {
+            // PHP cannot compare DateInterval objects with ==
+            return $a::class === $b::class && ($a instanceof \DateInterval ? (array) $a == (array) $b : $a == $b);
+        }
+
+        if (!\is_array($a) || !\is_array($b) || array_keys($a) !== array_keys($b)) {
+            return $a === $b;
+        }
+
+        foreach ($a as $key => $value) {
+            if (!self::same($value, $b[$key])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array{bool, mixed}
+     */
+    private static function readMember(object $object, Member $member): array
+    {
+        if (!property_exists($object, $member->name)) {
+            return [false, null];
+        }
+
+        $property = new \ReflectionProperty($object, $member->name);
+
+        return $property->isInitialized($object) ? [true, $property->getValue($object)] : [false, null];
+    }
+
+    private static function isScalarUnion(Type $type): bool
+    {
+        if (!$type instanceof UnionType) {
+            return false;
+        }
+
+        foreach ($type->getTypes() as $innerType) {
+            if (!$innerType instanceof BuiltinType || !\in_array($innerType->getTypeIdentifier(), self::SCALARS, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns the type of the node of the scalar that creates a value object of the given type, or null when the type is no value object.
+     *
+     * @return 'string'|'integer'|'float'|'boolean'|'scalar'|null
+     *
+     * @internal
+     */
+    public static function getValueObjectNodeType(Type $type, ?Node $node): ?string
+    {
+        return self::getValueFactory($type, $node)[1] ?? null;
+    }
+
+    /**
+     * @param class-string $class
+     *
+     * @return list<Member>
+     *
+     * @internal
+     */
+    public static function getMembers(string $class): array
+    {
+        if (isset(self::$members[$class])) {
+            return self::$members[$class];
+        }
+
+        if (!class_exists(TypeResolver::class)) {
+            throw new \LogicException(\sprintf('Deriving the configuration tree from the "%s" class requires the TypeInfo component. Try running "composer require symfony/type-info".', $class));
+        }
+
+        $reflection = new \ReflectionClass($class);
+
+        if ($reflection->isInternal() || !$reflection->isInstantiable()) {
+            throw new \LogicException(\sprintf('The configuration class "%s" must be a user-defined class that can be instantiated.', $class).($reflection->isInterface() || $reflection->isAbstract() ? ' Map a key to each class that implements it with #[Node(types: [...])].' : ''));
+        }
+
+        $subjects = [];
+        if ($constructor = $reflection->getConstructor()) {
+            foreach ($constructor->getParameters() as $parameter) {
+                if ($parameter->isVariadic()) {
+                    throw new \LogicException(\sprintf('The variadic parameter "$%s" of the configuration class "%s" cannot be mapped to a configuration node.', $parameter->name, $class));
+                }
+
+                $hasDefault = $parameter->isDefaultValueAvailable();
+                $subjects[] = [$parameter->isPromoted() ? $reflection->getProperty($parameter->name) : $parameter, $parameter, $hasDefault, $hasDefault ? $parameter->getDefaultValue() : null];
+            }
+        } else {
+            foreach ($reflection->getProperties(\ReflectionProperty::IS_PUBLIC) as $property) {
+                if (!$property->isStatic() && !$property->isReadOnly()) {
+                    $subjects[] = [$property, $property, $property->hasDefaultValue(), $property->getDefaultValue()];
+                }
+            }
+        }
+
+        $members = [];
+        foreach ($subjects as [$typeSubject, $attributeSubject, $hasDefault, $default]) {
+            $node = ($attributeSubject->getAttributes(Node::class)[0] ?? null)?->newInstance();
+            $key = $node?->name ?? strtolower(preg_replace(['/([A-Z]+)([A-Z][a-z])/', '/([a-z\d])([A-Z])/'], '\1_\2', $typeSubject->name));
+
+            if (isset($members[$key])) {
+                throw new \LogicException(\sprintf('The members "$%s" and "$%s" of the configuration class "%s" both map to the "%s" key.', $members[$key]->name, $typeSubject->name, $class, $key));
+            }
+
+            [$type, $refinement] = self::resolveType($typeSubject, $node, $class);
+            $members[$key] = new Member($typeSubject->name, $key, $type, $hasDefault, $default, $node, $refinement);
+        }
+
+        return self::$members[$class] = array_values($members);
+    }
+
+    /**
+     * Resolves the type of a member from #[Node(listOf/mapOf)], or else from its native type and its PHPDoc.
+     *
+     * @return array{Type, Refinement|null}
+     */
+    private static function resolveType(\ReflectionProperty|\ReflectionParameter $subject, ?Node $node, string $class): array
+    {
+        $nativeType = $subject->getType();
+
+        if (null !== $itemType = $node?->listOf ?? $node?->mapOf) {
+            if (!preg_match('/\b(array|iterable)\b/', (string) $nativeType)) {
+                throw new \LogicException(\sprintf('Only an array can declare the type of its items, but "%s::$%s" is of type "%s".', $class, $subject->name, $nativeType));
+            }
+
+            $itemType = match ($itemType) {
+                'string' => Type::string(),
+                'int' => Type::int(),
+                'float' => Type::float(),
+                'bool' => Type::bool(),
+                'mixed' => Type::mixed(),
+                'scalar' => Type::union(Type::int(), Type::float(), Type::string(), Type::bool()),
+                default => enum_exists($itemType) ? Type::enum($itemType) : (class_exists($itemType) || interface_exists($itemType) ? Type::object($itemType) : throw new \LogicException(\sprintf('The type "%s" of the items of "%s::$%s" must be a class, an enum, "string", "int", "float", "bool", "scalar" or "mixed".', $itemType, $class, $subject->name))),
+            };
+            $type = null !== $node->listOf ? Type::list($itemType) : Type::dict($itemType);
+
+            // the PHPDoc of the member is not read, so that the tree does not depend on the PHPDoc parser
+            return [$nativeType?->allowsNull() ? Type::nullable($type) : $type, null];
+        }
+
+        if (!class_exists(PhpDocParser::class) && (preg_match('/\b(array|iterable)\b/', (string) $nativeType) || Refinement::hasRefinedDocType($subject))) {
+            throw new \LogicException(\sprintf('Reading the PHPDoc type of "%s::$%s" requires the PHPDoc parser. Try running "composer require phpstan/phpdoc-parser", or declare the type of the items with #[Node(listOf: ...)] or #[Node(mapOf: ...)].', $class, $subject->name));
+        }
+
+        $resolveClass = static function (string $name) use ($subject): ?string {
+            try {
+                $type = self::$typeResolver->resolve($name, (new TypeContextFactory(new StringTypeResolver()))->createFromReflection($subject));
+            } catch (\Throwable) {
+                return null;
+            }
+
+            return $type instanceof ObjectType ? $type->getClassName() : null;
+        };
+
+        return [(self::$typeResolver ??= TypeResolver::create())->resolve($subject), Refinement::fromMember($subject, $resolveClass)];
+    }
+
+    /**
+     * Appends the members that are polymorphic, value objects or array shapes, and tells whether the member is one of them.
+     */
+    private function appendTypedMember(NodeBuilder $children, string $class, Member $member, Type $type, bool $hasDefault, mixed $default, bool $requirable): bool
+    {
+        if (null !== $member->node?->types && self::isClassType($type)) {
+            $node = $children->arrayNode($member->key);
+            $this->configureVariants($node, $type, $member, $class, \is_object($default) ? $default : null, !$hasDefault && $requirable);
+
+            if (!$hasDefault && $requirable) {
+                $node->isRequired();
+            }
+        } elseif (null !== $factory = self::getValueFactory($type, $member->node)) {
+            $node = $children->node($member->key, $factory[1]);
+
+            if ($hasDefault) {
+                $node->defaultValue(self::describeValueObject($default, $factory[1]));
+            } elseif ($requirable) {
+                $node->isRequired();
+            }
+        } elseif ($type instanceof ArrayShapeType) {
+            $node = $children->arrayNode($member->key);
+            $this->configureShape($node, $type, $hasDefault && \is_array($default) ? $default : [], $class, $member->name);
+
+            if ($hasDefault) {
+                $node->addDefaultsIfNotSet();
+            } elseif ($requirable) {
+                $node->isRequired();
+            }
+        } else {
+            return false;
+        }
+
+        self::applyNodeAttribute($node, $member, $class);
+
+        return true;
+    }
+
+    /**
+     * Adds a child to the node for each class that the member accepts, and a validation that keeps only the selected one.
+     */
+    private function configureVariants(ArrayNodeDefinition $node, Type $type, Member $member, string $class, ?object $default, bool $required): void
+    {
+        $types = $member->node->types;
+        $typeKey = $member->node->typeKey;
+        $accepted = $type instanceof UnionType ? $type->getTypes() : [$type];
+
+        foreach ($types as $name => $variant) {
+            if (!array_filter($accepted, static fn (Type $t) => $t instanceof ObjectType && is_a($variant, $t->getClassName(), true))) {
+                throw new \LogicException(\sprintf('The class "%s" of the "%s" key is not accepted by the type "%s" of "%s::$%s".', $variant, $name, $type, $class, $member->name));
+            }
+        }
+
+        foreach ($type instanceof UnionType ? $accepted : [] as $t) {
+            if (!\in_array($t->getClassName(), $types, true)) {
+                throw new \LogicException(\sprintf('The class "%s" accepted by "%s::$%s" has no key in #[Node(types: [...])].', $t->getClassName(), $class, $member->name));
+            }
+        }
+
+        if (null !== $typeKey && isset($types[$typeKey])) {
+            throw new \LogicException(\sprintf('The type key "%s" of "%s::$%s" cannot be a key of its types too.', $typeKey, $class, $member->name));
+        }
+
+        $children = $node->children();
+
+        if (null !== $typeKey) {
+            $children->enumNode($typeKey)->values(array_keys($types))->info('Selects the type, whose options are set next to this key or under the key of the type.');
+        }
+
+        foreach ($types as $name => $variant) {
+            $this->configureClass($children->arrayNode($name), $variant, $default instanceof $variant ? $default : null, true);
+        }
+
+        if (null !== $typeKey) {
+            $defaultName = null !== $default ? array_search($default::class, $types, true) : false;
+            $node->beforeNormalization()->ifArray()->then(static fn (array $v) => self::nestVariantOptions($v, $typeKey, $types, false === $defaultName ? null : $defaultName))->end();
+            $node->attribute('type_key', $typeKey)->attribute('types', array_keys($types));
+        }
+
+        $node->validate()->always(static fn (array $v) => self::selectVariant($v, $typeKey, $types, $required))->end();
+    }
+
+    /**
+     * Moves the options set next to the type key under the key of the type, the default one when the configuration does not select any.
+     *
+     * @param array<string, class-string> $types
+     */
+    private static function nestVariantOptions(array $value, string $typeKey, array $types, ?string $defaultName): array
+    {
+        $name = $value[$typeKey] ?? $defaultName;
+        $options = array_diff_key($value, $types, [$typeKey => true]);
+
+        if (!\is_string($name) || !isset($types[$name]) || (!$options && !isset($value[$typeKey]))) {
+            // an unknown type is reported by the type node, and unknown options by the section
+            return $value;
+        }
+
+        $value = array_diff_key($value, $options);
+        $value[$name] = $options + (\is_array($value[$name] ?? null) ? $value[$name] : []);
+
+        return $value;
+    }
+
+    /**
+     * @param array<string, class-string> $types
+     */
+    private static function selectVariant(array $value, ?string $typeKey, array $types, bool $required): array
+    {
+        if (null !== $typeKey && isset($value[$typeKey])) {
+            // the options of the other types come from earlier configurations, which a later one overrides by selecting its type
+            return array_intersect_key($value, [$typeKey => true, $value[$typeKey] => true]);
+        }
+
+        $selected = array_keys(array_intersect_key($value, $types));
+
+        if (1 < \count($selected)) {
+            throw new \InvalidArgumentException(\sprintf('Only one of "%s" can be configured, but "%s" are.', implode('", "', array_keys($types)), implode('", "', $selected)));
+        }
+
+        if (!$selected && $required) {
+            throw new \InvalidArgumentException(\sprintf('One of "%s" must be configured.', implode('", "', array_keys($types))));
+        }
+
+        if (null !== $typeKey && $selected) {
+            $value[$typeKey] = $selected[0];
+        }
+
+        return $value;
+    }
+
+    private static function hydrateVariant(mixed $value, string $path, Member $member, ?\Closure $instantiate = null): mixed
+    {
+        $types = $member->node->types;
+        $name = (null !== $member->node->typeKey ? $value[$member->node->typeKey] ?? null : null) ?? array_key_first(array_intersect_key($value, $types));
+
+        if (null === $name) {
+            $default = $member->hasDefault ? $member->default : null;
+
+            // the instantiated code creates the default object as it creates a configured one
+            return $instantiate && \is_object($default) ? self::hydrateClass($default::class, self::dehydrate($default), $path, $instantiate) : $default;
+        }
+
+        return self::hydrateClass($types[$name], $value[$name] ?? [], $path.'.'.$name, $instantiate);
+    }
+
+    /**
+     * @param array<array-key, mixed> $default
+     */
+    private function configureShape(ArrayNodeDefinition $node, ArrayShapeType $type, array $default, string $class, string $name): void
+    {
+        if ($type->isList()) {
+            throw new \LogicException(\sprintf('The list shape "%s" of "%s::$%s" cannot be mapped to a configuration node: use a class.', $type, $class, $name));
+        }
+
+        foreach ($type->getShape() as $key => ['type' => $itemType, 'optional' => $optional]) {
+            $this->appendMember($node, $class, new Member($name.'['.$key.']', (string) $key, $itemType, \array_key_exists($key, $default), $default[$key] ?? null, null), null, !$optional);
+        }
+
+        if (!$type->isSealed()) {
+            $node->ignoreExtraKeys(false);
+        }
+    }
+
+    private static function hydrateShape(ArrayShapeType $type, mixed $value, string $path, string $class, Member $member, ?\Closure $instantiate = null): mixed
+    {
+        foreach ($type->getShape() as $key => ['type' => $itemType]) {
+            if (\array_key_exists($key, $value)) {
+                $value[$key] = self::hydrateValue($itemType, $value[$key], $path.'.'.$key, $class, new Member($member->name.'['.$key.']', (string) $key, $itemType, false, null, null), instantiate: $instantiate);
+
+                if ($value[$key] instanceof EnvValue) {
+                    return $value[$key];
+                }
+            }
+        }
+
+        return $value;
+    }
+
+    /**
+     * Returns the factory that creates a value object from a scalar, the type of the node of the scalar, and the class and the method the factory calls.
+     *
+     * @return array{\Closure(mixed): object, 'string'|'integer'|'float'|'boolean'|'scalar', array{class-string, string}}|null
+     */
+    private static function getValueFactory(Type $type, ?Node $node): ?array
+    {
+        if (!$type instanceof ObjectType || $type instanceof EnumType) {
+            return null;
+        }
+
+        $class = $type->getClassName();
+
+        if (null !== $factory = $node?->factory) {
+            $method = \is_array($factory) ? new \ReflectionMethod(...$factory) : new \ReflectionMethod($class, $factory);
+
+            if ('__construct' !== $factory && !$method->isStatic()) {
+                throw new \LogicException(\sprintf('The factory "%s::%s()" of the value objects of type "%s" must be static.', $method->class, $method->name, $class));
+            }
+
+            $closure = '__construct' === $factory ? static fn (mixed $value): object => new $class($value) : $method->getClosure();
+            $callable = \is_array($factory) ? $factory : [$class, $factory];
+        } elseif (\in_array($class, [\DateTimeInterface::class, \DateTimeImmutable::class, \DateTime::class, \DateTimeZone::class, \DateInterval::class], true)) {
+            $created = \DateTimeInterface::class === $class ? \DateTimeImmutable::class : $class;
+
+            return [match ($class) {
+                \DateTimeZone::class => static fn (string $value) => new \DateTimeZone($value),
+                \DateInterval::class => static fn (string $value) => str_starts_with($value, 'P') ? new \DateInterval($value) : \DateInterval::createFromDateString($value),
+                \DateTime::class => static fn (string $value) => new \DateTime($value),
+                default => static fn (string $value) => new \DateTimeImmutable($value),
+            }, 'string', [$created, '__construct']];
+        } elseif (method_exists($class, 'fromString') && ($method = new \ReflectionMethod($class, 'fromString'))->isStatic() && $method->isPublic()) {
+            // the convention of value objects such as Uuid or Dsn
+            $closure = $method->getClosure();
+            $callable = [$class, 'fromString'];
+        } else {
+            return null;
+        }
+
+        $parameterType = ($method->getParameters()[0] ?? null)?->getType();
+
+        return [$closure, match ($parameterType instanceof \ReflectionNamedType ? $parameterType->getName() : null) {
+            'string' => 'string',
+            'int' => 'integer',
+            'float' => 'float',
+            'bool' => 'boolean',
+            default => 'scalar',
+        }, $callable];
+    }
+
+    private static function hydrateValueObject(\Closure $factory, mixed $value, string $path, string $class, Member $member): mixed
+    {
+        if (\is_string($value) && BaseNode::isPlaceholder($value)) {
+            return self::createEnvValue($path, $class, $member);
+        }
+
+        try {
+            return $factory($value) ?: throw new \InvalidArgumentException(\sprintf('"%s" is not a valid value.', get_debug_type($value)));
+        } catch (\Exception|\TypeError|\ValueError $e) {
+            $e = new InvalidConfigurationException(\sprintf('Invalid configuration for path "%s": ', $path).$e->getMessage(), 0, $e);
+            $e->setPath($path);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Describes a value object with $instantiate, as the call of its factory with the scalar of its node.
+     *
+     * @param array{\Closure(mixed): object, string, array{class-string, string}} $factory
+     */
+    private static function mapValueObject(array $factory, mixed $value, string $path, string $class, Member $member, ObjectType $type, \Closure $instantiate): object
+    {
+        [$create, , [$factoryClass, $method]] = $factory;
+
+        if (!\is_string($value) || !BaseNode::isPlaceholder($value)) {
+            // a value known while the container is compiled is checked by its factory
+            self::hydrateValueObject($create, $value, $path, $class, $member);
+
+            if (\DateInterval::class === $factoryClass && \is_string($value) && !str_starts_with($value, 'P')) {
+                $method = 'createFromDateString';
+            }
+        }
+
+        return '__construct' === $method ? $instantiate($factoryClass, [$value], true, null) : $instantiate($type->getClassName(), [$value], true, [$factoryClass, $method]);
+    }
+
+    /**
+     * Turns a value object into the scalar of the node that its factory reads.
+     *
+     * @param 'string'|'integer'|'float'|'boolean'|'scalar' $nodeType
+     */
+    private static function describeValueObject(mixed $value, string $nodeType): mixed
+    {
+        $described = match (true) {
+            null === $value, \is_scalar($value) => $value,
+            $value instanceof \DateTimeInterface => $value->format(\DATE_ATOM),
+            $value instanceof \DateTimeZone => $value->getName(),
+            $value instanceof \DateInterval && ($value->from_string ?? false) => $value->date_string,
+            $value instanceof \DateInterval => rtrim(\sprintf('P%s%s%sT%s%s%s', ...array_map(static fn ($n, $unit) => $n ? $n.$unit : '', [$value->y, $value->m, $value->d, $value->h, $value->i, $value->s], ['Y', 'M', 'D', 'H', 'M', 'S'])), 'T'),
+            $value instanceof \Stringable => (string) $value,
+            default => throw new \LogicException(\sprintf('The default value of type "%s" cannot be described by the configuration tree, as it does not implement "Stringable".', get_debug_type($value))),
+        };
+
+        return \is_string($described) && is_numeric($described) ? match ($nodeType) {
+            'integer' => (int) $described,
+            'float' => (float) $described,
+            default => $described,
+        } : $described;
+    }
+
+    /**
+     * Describes a value of a member as the configuration tree holds it, as its default for instance.
+     */
+    private static function describeMemberValue(Member $member, mixed $value): mixed
+    {
+        return (self::describeTypedMember($member, $value) ?? [self::dehydrate($value)])[0];
+    }
+
+    /**
+     * Tells whether a member holds an instance of a configuration class, rather than a value object or one of several classes.
+     */
+    private static function isSection(Member $member): bool
+    {
+        $type = $member->type instanceof NullableType ? $member->type->getWrappedType() : $member->type;
+
+        return $type instanceof ObjectType && !$type instanceof EnumType && null === $member->node?->types && null === self::getValueFactory($type, $member->node);
+    }
+
+    /**
+     * Describes the value of a polymorphic or value object member, or returns null when the member is none of them.
+     *
+     * @return array{mixed}|null
+     */
+    private static function describeTypedMember(Member $member, mixed $value): ?array
+    {
+        $type = $member->type instanceof NullableType ? $member->type->getWrappedType() : $member->type;
+
+        if (null !== $member->node?->types && self::isClassType($type)) {
+            if (!\is_object($value)) {
+                return [[]];
+            }
+
+            $name = array_search($value::class, $member->node->types, true);
+
+            return [[$name => self::dehydrate($value)] + (null !== $member->node->typeKey ? [$member->node->typeKey => $name] : [])];
+        }
+
+        if ($type instanceof CollectionType && null !== $factory = self::getValueFactory($type->getCollectionValueType(), $member->node)) {
+            return [array_map(static fn (mixed $item): mixed => self::describeValueObject($item, $factory[1]), $value ?? [])];
+        }
+
+        return null !== ($factory = self::getValueFactory($type, $member->node)) ? [self::describeValueObject($value, $factory[1])] : null;
+    }
+
+    private static function applyRefinement(NodeDefinition $node, Refinement $refinement): void
+    {
+        if ($refinement->cannotBeEmpty) {
+            $node->cannotBeEmpty();
+        }
+
+        if ($node instanceof NumericNodeDefinition) {
+            if (null !== $refinement->min) {
+                $node->min($refinement->min);
+            }
+
+            if (null !== $refinement->max) {
+                $node->max($refinement->max);
+            }
+        }
+
+        if ($refinement->requiresAtLeastOneElement && $node instanceof ArrayNodeDefinition) {
+            $node->requiresAtLeastOneElement();
+        }
+
+        if (null !== $classOf = $refinement->classOf) {
+            $node->validate()->always(static function (mixed $value) use ($classOf): mixed {
+                if (!\is_string($value) || BaseNode::isPlaceholder($value)) {
+                    return $value;
+                }
+
+                if (!class_exists($value) && !interface_exists($value)) {
+                    throw new \InvalidArgumentException(\sprintf('The class "%s" does not exist.', $value));
+                }
+
+                if ('object' !== $classOf && !is_a($value, $classOf, true)) {
+                    throw new \InvalidArgumentException(\sprintf('The class "%s" must extend or implement "%s".', $value, $classOf));
+                }
+
+                return $value;
+            })->end();
+        }
+    }
+
+    private static function createEnvValue(string $path, string $class, Member $member): EnvValue
+    {
+        return new EnvValue(\sprintf('The value of "%s" is an env var, which the member "%s::$%s" of type "%s" cannot hold while the container is compiled. Read it from an instance created once the container runs, resolve it at compile time with #[Node(resolvesAtCompileTime: true)], or accept a string in the type of the member.', $path, $class, $member->name, $member->type));
+    }
+
+    /**
+     * Creates an instance whose members that need the value of an env var throw when they are read.
+     *
+     * @param class-string             $class
+     * @param array<string, EnvValue> $envValues
+     */
+    private static function createLazyInstance(string $class, array $values, array $envValues, string $path): object
+    {
+        $reflection = new \ReflectionClass($class);
+        $message = implode(' ', array_map(static fn (EnvValue $value) => $value->message, $envValues));
+        $properties = [];
+
+        foreach (self::getMembers($class) as $member) {
+            if (!$reflection->hasProperty($member->name) || ($reflection->getConstructor() && !$reflection->getProperty($member->name)->isPromoted())) {
+                // the constructor needs the value of the env var to fill the member
+                $e = new InvalidConfigurationException($message);
+                $e->setPath($path);
+
+                throw $e;
+            }
+
+            if (\array_key_exists($member->name, $values) && !isset($envValues[$member->name])) {
+                $properties[$member->name] = $values[$member->name];
+            } elseif (!isset($envValues[$member->name]) && $member->hasDefault) {
+                $properties[$member->name] = $member->default;
+            }
+        }
+
+        $instance = $reflection->newLazyGhost(static function () use ($message): never {
+            throw new \LogicException($message);
+        });
+
+        foreach ($properties as $name => $value) {
+            $reflection->getProperty($name)->setRawValueWithoutLazyInitialization($instance, $value);
+        }
+
+        return $instance;
+    }
+
+    private static function createUnmappableTypeException(string $class, Member $member): \LogicException
+    {
+        $type = $member->type instanceof NullableType ? $member->type->getWrappedType() : $member->type;
+        $hint = $type instanceof UnionType && array_filter($type->getTypes(), static fn (Type $t) => $t instanceof ObjectType)
+            ? ' Map a key to each class of the union with #[Node(types: [...])].'
+            : '';
+
+        return new \LogicException(\sprintf('The type "%s" of "%s::$%s" cannot be mapped to a configuration node.', $member->type, $class, $member->name).$hint);
+    }
+
+    /**
+     * Tells whether a type is a class that is not an enum, or a union of them.
+     */
+    private static function isClassType(Type $type): bool
+    {
+        foreach ($type instanceof UnionType ? $type->getTypes() : [$type] as $t) {
+            if (!$t instanceof ObjectType || $t instanceof EnumType) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

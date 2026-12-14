@@ -11,6 +11,9 @@
 
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\Config\Loader\ParamConfigurator;
 use Symfony\Component\DependencyInjection\Argument\AbstractArgument;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
@@ -47,9 +50,72 @@ class ContainerConfigurator extends AbstractConfigurator
         $this->instanceof = &$instanceof;
     }
 
+    /**
+     * Replaces the configuration objects of an extension config by the arrays they stand for.
+     *
+     * @internal
+     */
+    final public static function exportConfigObjects(mixed $config, string $namespace, string $file): mixed
+    {
+        if (\is_array($config)) {
+            foreach ($config as $k => $v) {
+                $config[$k] = self::exportConfigObjects($v, $namespace, $file);
+            }
+
+            return $config;
+        }
+
+        if (!\is_object($config) || $config instanceof ParamConfigurator || $config instanceof \UnitEnum || $config instanceof \Closure || $config instanceof AbstractConfigurator) {
+            return $config;
+        }
+
+        try {
+            return (new ConfigClass($config instanceof Partial ? $config->class : $config::class))->toArray($config);
+        } catch (InvalidConfigurationException|\LogicException $e) {
+            throw new InvalidArgumentException(\sprintf('The object of type "%s" cannot configure "%s" in "%s": ', get_debug_type($config), $namespace, $file).$e->getMessage(), 0, $e);
+        }
+    }
+
+    /**
+     * Returns the alias of the extension that declares its configuration with the class of the given object.
+     *
+     * @internal
+     */
+    final public static function getNamespaceOfConfigObject(ContainerBuilder $container, mixed $config, string $file): string
+    {
+        if (!\is_object($config)) {
+            throw new InvalidArgumentException(\sprintf('The configuration at a numeric key must be a configuration object, "%s" given in "%s".', get_debug_type($config), $file));
+        }
+
+        $class = $config instanceof Partial ? $config->class : $config::class;
+
+        foreach ($container->getExtensions() as $extension) {
+            if (method_exists($extension, 'getConfigClass') && $class === $extension->getConfigClass()) {
+                return $extension->getAlias();
+            }
+        }
+
+        throw new InvalidArgumentException(\sprintf('No registered extension declares its configuration with the "%s" class, in "%s".', $class, $file));
+    }
+
+    /**
+     * Configures the extensions that declare their configuration with the classes of the given objects.
+     */
+    final public function config(object ...$configs): void
+    {
+        foreach ($configs as $config) {
+            if (!$config instanceof Partial || $config->isFor($this->env)) {
+                $this->extension(self::getNamespaceOfConfigObject($this->container, $config, $this->file), $config);
+            }
+        }
+    }
+
+    /**
+     * @param mixed $config The configuration, in which instances of configuration classes stand for their values apart from the defaults
+     */
     final public function extension(string $namespace, mixed $config, bool $prepend = false): void
     {
-        $config = static::processValue($config) ?? [];
+        $config = static::processValue(self::exportConfigObjects($config, $namespace, $this->file)) ?? [];
 
         if ($prepend) {
             if (\is_array($config)) {

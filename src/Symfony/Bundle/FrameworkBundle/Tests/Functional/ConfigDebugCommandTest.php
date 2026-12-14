@@ -23,6 +23,7 @@ use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\Console\Tester\CommandCompletionTester;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Webhook\WebhookBundle;
 use Symfony\Component\Yaml\Yaml;
 
 #[Group('functional')]
@@ -331,6 +332,20 @@ class ConfigDebugCommandTest extends AbstractWebTestCase
 
         $this->assertSame(0, $ret, 'Returns 0 in case of success');
         $this->assertStringContainsString('test', $tester->getDisplay());
+    }
+
+    public function testDumpBackedEnumWithItsValue()
+    {
+        if (!class_exists(WebhookBundle::class)) {
+            self::markTestSkipped('The Webhook component is not installed.');
+        }
+
+        $tester = $this->createCommandTester(true);
+        $ret = $tester->execute(['name' => 'webhook', 'path' => 'signature_format']);
+
+        $this->assertSame(0, $ret, 'Returns 0 in case of success');
+        $this->assertStringContainsString('legacy', $tester->getDisplay());
+        $this->assertStringNotContainsString('!php/enum', $tester->getDisplay());
     }
 
     public function testDumpPathDeepIntoScalar()

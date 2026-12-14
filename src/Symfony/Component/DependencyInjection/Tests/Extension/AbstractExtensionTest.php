@@ -20,8 +20,10 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\AbstractExtension;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
+use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\TransportConfig;
 
 class AbstractExtensionTest extends TestCase
 {
@@ -144,6 +146,63 @@ class AbstractExtensionTest extends TestCase
         $configuration = new Configuration($configurable, null, 'micro');
 
         return (new Processor())->process($configuration->getConfigTreeBuilder()->buildTree(), []);
+    }
+
+    public function testLoadConfigReceivesTheConfigurationObject()
+    {
+        $extension = new class extends AbstractExtension implements TypedConfigExtensionInterface {
+            public ?TransportConfig $config = null;
+
+            public function configure(DefinitionConfigurator $definition): void
+            {
+                // the tree derived from the class can still be tweaked, here to accept a DSN alone
+                $definition->rootNode()
+                    ->beforeNormalization()
+                        ->ifString()
+                        ->then(static fn (string $dsn) => ['dsn' => $dsn])
+                    ->end();
+            }
+
+            public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
+            {
+                $builder->setParameter('transport.array', $config);
+            }
+
+            public function loadConfig(TransportConfig $config, ContainerBuilder $builder): void
+            {
+                $this->config = $config;
+                $builder->setParameter('transport.dsn', $config->dsn);
+            }
+
+            public function getAlias(): string
+            {
+                return 'transport';
+            }
+        };
+
+        $container = $this->processLoadExtension($extension, ['amqp://localhost', ['retry_codes' => ['503']]]);
+
+        self::assertEquals(new TransportConfig('amqp://localhost', retryCodes: ['503']), $extension->config);
+        self::assertSame('amqp://localhost', $container->getParameter('transport.dsn'));
+        self::assertSame(['dsn' => 'amqp://localhost', 'retry_codes' => ['503'], 'debug' => false], $container->getParameter('transport.array'));
+    }
+
+    public function testConfigurationTreeIsDerivedFromTheClassOfLoadConfig()
+    {
+        $extension = new class extends AbstractExtension implements TypedConfigExtensionInterface {
+            public function loadConfig(TransportConfig $config): void
+            {
+            }
+
+            public function getAlias(): string
+            {
+                return 'transport';
+            }
+        };
+
+        $tree = $extension->getConfiguration([], $this->createContainerBuilder())->getConfigTreeBuilder()->buildTree();
+
+        self::assertSame(['dsn', 'debug', 'retry_codes'], array_keys($tree->getChildren()));
     }
 
     protected function processPrependExtension(PrependExtensionInterface $extension): ContainerBuilder

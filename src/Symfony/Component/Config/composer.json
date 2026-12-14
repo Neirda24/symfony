@@ -22,10 +22,12 @@
         "symfony/polyfill-ctype": "^1.8"
     },
     "require-dev": {
+        "phpstan/phpdoc-parser": "^1.30|^2.0",
         "symfony/event-dispatcher": "^7.4|^8.0",
         "symfony/finder": "^7.4|^8.0",
         "symfony/messenger": "^7.4|^8.0",
         "symfony/service-contracts": "^2.5|^3",
+        "symfony/type-info": "^8.3",
         "symfony/yaml": "^7.4|^8.0"
     },
     "conflict": {

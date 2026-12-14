@@ -568,6 +568,14 @@ abstract class BaseNode implements NodeInterface
     }
 
     /**
+     * @internal
+     */
+    public static function isPlaceholder(mixed $value): bool
+    {
+        return self::containsPlaceholder($value);
+    }
+
+    /**
      * Tells whether a value is a placeholder or holds one inside a string, as "http://%env(HOST)%/" does.
      */
     private static function containsPlaceholder(mixed $value): bool

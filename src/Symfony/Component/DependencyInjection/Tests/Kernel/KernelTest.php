@@ -18,8 +18,12 @@ use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\EnvNotFoundException;
 use Symfony\Component\DependencyInjection\Kernel\AbstractKernel;
+use Symfony\Component\DependencyInjection\Kernel\AppConfig;
 use Symfony\Component\DependencyInjection\Kernel\KernelTrait;
 use Symfony\Component\DependencyInjection\Kernel\ServicesBundle;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject\MailboxConfig;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject\SettingsConfig;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject\SettingsConsumer;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\ShutdownAwareService;
 use Symfony\Component\EventDispatcher\CompiledEventDispatcher;
 
@@ -256,6 +260,42 @@ class KernelTest extends TestCase
         $this->assertFileExists($preloadFile);
         $this->assertStringContainsString(EnvNotFoundException::class, file_get_contents($preloadFile));
     }
+
+    public function testTheKernelDeclaresTheConfigOfTheAppWithAClass()
+    {
+        mkdir($this->projectDir.'/config/packages', 0o777, true);
+        file_put_contents($this->projectDir.'/config/packages/app.php', <<<'PHP'
+            <?php
+
+            namespace Symfony\Component\DependencyInjection\Loader\Configurator;
+
+            use Symfony\Component\Config\Definition\Mapping\Partial;
+            use Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject\MailboxConfig;
+            use Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject\SettingsConfig;
+
+            return [
+                new SettingsConfig('help@example.com', mailboxes: ['sales' => new MailboxConfig('sales@example.com')]),
+                'when@test' => [
+                    Partial::of(SettingsConfig::class, itemsPerPage: env('APP_ITEMS_PER_PAGE')->int()),
+                ],
+            ];
+            PHP);
+        file_put_contents($this->projectDir.'/config/packages/app.yaml', "app:\n    mailboxes:\n        sales: { quota: 500 }\n");
+
+        $_ENV['APP_ITEMS_PER_PAGE'] = '30';
+
+        try {
+            $kernel = new AppConfigKernel($this->projectDir);
+            $kernel->boot();
+            $settings = $kernel->getContainer()->get(SettingsConsumer::class)->settings;
+        } finally {
+            unset($_ENV['APP_ITEMS_PER_PAGE']);
+        }
+
+        $this->assertSame('help@example.com', $settings->supportEmail);
+        $this->assertSame(30, $settings->itemsPerPage);
+        $this->assertEquals(['sales' => new MailboxConfig('sales@example.com', 500)], $settings->mailboxes);
+    }
 }
 
 class TestKernel extends AbstractKernel
@@ -369,5 +409,14 @@ class ShutdownFlagKernel extends TestKernel
         $container->register('disabled', ShutdownAwareService::class)
             ->setPublic(true)
             ->addTag('kernel.reset', ['method' => 'reset', 'on_shutdown' => null]);
+    }
+}
+
+#[AppConfig(SettingsConfig::class)]
+class AppConfigKernel extends TestKernel
+{
+    protected function build(ContainerBuilder $container): void
+    {
+        $container->autowire(SettingsConsumer::class)->setPublic(true);
     }
 }

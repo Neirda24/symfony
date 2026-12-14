@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Dumper\YamlReferenceDumper;
 use Symfony\Component\Config\Tests\Fixtures\Configuration\ExampleConfiguration;
+use Symfony\Component\Config\Tests\Fixtures\StringBackedTestEnum;
 use Symfony\Component\Yaml\Yaml;
 
 class YamlReferenceDumperTest extends TestCase
@@ -154,6 +155,30 @@ class YamlReferenceDumperTest extends TestCase
                 'options' => ['enabled' => true, 'path' => null, 'logger' => '@logger'],
             ],
         ], Yaml::parse($reference));
+    }
+
+    public function testDumpWritesBackedEnumDefaultsWithTheirValue()
+    {
+        $treeBuilder = new TreeBuilder('acme_root');
+        $treeBuilder->getRootNode()
+            ->children()
+                ->enumNode('format')->enumFqcn(StringBackedTestEnum::class)->defaultValue(StringBackedTestEnum::BarBaz)->end()
+                ->arrayNode('formats')
+                    ->enumPrototype()->enumFqcn(StringBackedTestEnum::class)->end()
+                    ->defaultValue([StringBackedTestEnum::Foo])
+                ->end()
+            ->end()
+        ;
+
+        $this->assertSame(<<<'EOL'
+            acme_root:
+                format:               'bar baz' # One of "foo"; "bar baz"
+                formats:
+
+                    # Default:
+                    - foo
+
+            EOL, (new YamlReferenceDumper())->dumpNode($treeBuilder->buildTree()));
     }
 
     public function testDumpQuotesKeysAndEmptyArraysOfDefaultValues()

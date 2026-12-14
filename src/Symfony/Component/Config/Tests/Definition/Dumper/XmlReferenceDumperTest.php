@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Dumper\XmlReferenceDumper;
 use Symfony\Component\Config\Tests\Fixtures\Configuration\ExampleConfiguration;
+use Symfony\Component\Config\Tests\Fixtures\StringBackedTestEnum;
 
 class XmlReferenceDumperTest extends TestCase
 {
@@ -62,6 +63,17 @@ class XmlReferenceDumperTest extends TestCase
             </config>
 
             EOL), $dumper->dumpNode($treeBuilder->buildTree()));
+    }
+
+    public function testDumpWritesBackedEnumDefaultsWithTheirValue()
+    {
+        $treeBuilder = new TreeBuilder('acme_root');
+        $treeBuilder->getRootNode()
+            ->children()
+                ->enumNode('format')->enumFqcn(StringBackedTestEnum::class)->defaultValue(StringBackedTestEnum::BarBaz)->end()
+            ->end();
+
+        $this->assertStringContainsString('format="bar baz"', (new XmlReferenceDumper())->dumpNode($treeBuilder->buildTree()));
     }
 
     private function getConfigurationAsString()
