@@ -15,9 +15,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\ArrayNode;
+use Symfony\Component\Config\Definition\ArrayShapeGenerator;
 use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+use Symfony\Component\Config\Definition\Dumper\JsonSchemaDumper;
 use Symfony\Component\Config\Definition\Dumper\YamlReferenceDumper;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
@@ -25,7 +27,6 @@ use Symfony\Component\Config\Definition\NodeInterface;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\HooksConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\LockConfig;
-use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\BusConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\CooldownStrategyConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\MessengerConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\RetryStrategyConfig;
@@ -35,10 +36,13 @@ class ConfigClassHooksTest extends TestCase
 {
     public function testLockTreeDumpsLikeTheHandWrittenOne()
     {
-        $this->assertSame(
-            (new YamlReferenceDumper())->dumpNode(self::createLockTree()),
-            (new YamlReferenceDumper())->dumpNode(self::deriveTree(LockConfig::class, 'lock')),
-        );
+        $original = self::createLockTree();
+        $derived = self::deriveTree(LockConfig::class, 'lock');
+
+        $this->assertSame((new YamlReferenceDumper())->dumpNode($original), (new YamlReferenceDumper())->dumpNode($derived));
+        // the types that the normalization hooks accept reach the JSON schema and the PHP config shapes
+        $this->assertSame((new JsonSchemaDumper())->dumpNode($original), (new JsonSchemaDumper())->dumpNode($derived));
+        $this->assertSame(ArrayShapeGenerator::generate($original), ArrayShapeGenerator::generate($derived));
     }
 
     #[DataProvider('provideLockConfigs')]
