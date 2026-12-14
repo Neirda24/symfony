@@ -19,6 +19,8 @@ CHANGELOG
  * Add `ConfigClass::map()` to describe the instances of a configuration class, such as service definitions, instead of creating them
  * Add `ConfigClass::toArray()` to turn an instance of a configuration class into the configuration it stands for, without the members that hold their default value, so that it merges with other configurations
  * Add `Partial` to set some members of a configuration class and leave the other ones to the configurations it is merged with
+ * Add `ConfigClassDumper` to dump the `with()` method that types the partial configurations of a class, and to convert a configuration array to the PHP code that states it with the class
+ * Add `Partial::when()` and `Partial::whenNot()` to state a configuration for some environments
 
 8.2
 ---

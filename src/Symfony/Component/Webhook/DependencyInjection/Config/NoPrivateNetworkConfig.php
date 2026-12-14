@@ -12,6 +12,9 @@
 namespace Symfony\Component\Webhook\DependencyInjection\Config;
 
 use Symfony\Component\Config\Definition\Attribute\Node;
+use Symfony\Component\Config\Definition\Mapping\NotSet;
+use Symfony\Component\Config\Definition\Mapping\Partial;
+use Symfony\Component\Config\Loader\ParamConfigurator;
 
 /**
  * The "no_private_network" section of the WebhookBundle configuration.
@@ -30,5 +33,20 @@ final class NoPrivateNetworkConfig
         #[Node(info: 'IPs or subnets in CIDR notation to send to even when they match the private subnets.', acceptAndWrap: ['string'])]
         public readonly array $allowList = [],
     ) {
+    }
+
+    /**
+     * States the members to set, and leaves the other ones to the configurations this one is merged with.
+     *
+     * @param list<string>|string|null|NotSet $subnets
+     * @param list<string>|string|NotSet $allowList
+     *
+     * @return Partial<self>
+     */
+    public static function with(
+        array|string|ParamConfigurator|null|NotSet $subnets = NotSet::Value,
+        array|string|ParamConfigurator|NotSet $allowList = NotSet::Value,
+    ): Partial {
+        return Partial::of(self::class, ...get_defined_vars());
     }
 }

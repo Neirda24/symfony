@@ -77,6 +77,40 @@ class ContainerConfigurator extends AbstractConfigurator
     }
 
     /**
+     * Returns the alias of the extension that declares its configuration with the class of the given object.
+     *
+     * @internal
+     */
+    final public static function getNamespaceOfConfigObject(ContainerBuilder $container, mixed $config, string $file): string
+    {
+        if (!\is_object($config)) {
+            throw new InvalidArgumentException(\sprintf('The configuration at a numeric key must be a configuration object, "%s" given in "%s".', get_debug_type($config), $file));
+        }
+
+        $class = $config instanceof Partial ? $config->class : $config::class;
+
+        foreach ($container->getExtensions() as $extension) {
+            if (method_exists($extension, 'getConfigClass') && $class === $extension->getConfigClass()) {
+                return $extension->getAlias();
+            }
+        }
+
+        throw new InvalidArgumentException(\sprintf('No registered extension declares its configuration with the "%s" class, in "%s".', $class, $file));
+    }
+
+    /**
+     * Configures the extensions that declare their configuration with the classes of the given objects.
+     */
+    final public function config(object ...$configs): void
+    {
+        foreach ($configs as $config) {
+            if (!$config instanceof Partial || $config->isFor($this->env)) {
+                $this->extension(self::getNamespaceOfConfigObject($this->container, $config, $this->file), $config);
+            }
+        }
+    }
+
+    /**
      * @param mixed $config The configuration, in which instances of configuration classes stand for their values apart from the defaults
      */
     final public function extension(string $namespace, mixed $config, bool $prepend = false): void

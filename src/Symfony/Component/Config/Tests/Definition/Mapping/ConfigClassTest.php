@@ -19,6 +19,8 @@ use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Dumper\YamlReferenceDumper;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\Config\Definition\Mapping\ConfigClassDumper;
+use Symfony\Component\Config\Definition\Mapping\NotSet;
 use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\AcmeConfig;
@@ -562,6 +564,28 @@ class ConfigClassTest extends TestCase
             'logger' => ['enabled' => true, 'level' => 'debug'],
             'secondary_cache' => ['enabled' => false],
         ], (new ConfigClass(AcmeConfig::class))->toArray($partial));
+    }
+
+    public function testAPartialObjectLeavesOutTheMembersThatAreNotSet()
+    {
+        $partial = Partial::of(AcmeConfig::class, timeout: NotSet::Value, dsn: null)->when('prod');
+
+        $this->assertSame(['dsn' => null], (new ConfigClass(AcmeConfig::class))->toArray($partial));
+        $this->assertTrue($partial->isFor('prod'));
+        $this->assertFalse($partial->isFor('dev'));
+        $this->assertFalse($partial->whenNot('prod')->isFor('prod'));
+    }
+
+    public function testTheWithMethodTypesWhatAPartialObjectAccepts()
+    {
+        $code = ConfigClassDumper::dumpWithMethod(AcmeConfig::class);
+
+        $this->assertStringContainsString('        int|ParamConfigurator|NotSet $timeout = NotSet::Value,', $code);
+        $this->assertStringContainsString('        string|ParamConfigurator|null|NotSet $dsn = NotSet::Value,', $code);
+        $this->assertStringContainsString('        Mode|string|ParamConfigurator|NotSet $mode = NotSet::Value,', $code);
+        $this->assertStringContainsString('        LoggerConfig|Partial|array|bool|null|NotSet $logger = NotSet::Value,', $code);
+        $this->assertStringContainsString('     * @param array<ClientConfig|Partial<ClientConfig>|array<string, mixed>>|NotSet $clients', $code);
+        $this->assertFalse(ConfigClassDumper::isWithMethodFresh(AcmeConfig::class));
     }
 
     public function testAPartialObjectRejectsUnknownMembers()

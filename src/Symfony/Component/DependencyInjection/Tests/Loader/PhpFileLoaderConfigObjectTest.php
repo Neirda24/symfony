@@ -13,6 +13,7 @@ namespace Symfony\Component\DependencyInjection\Tests\Loader;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\Mapping\ConfigClassDumper;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
@@ -64,6 +65,23 @@ class PhpFileLoaderConfigObjectTest extends TestCase
 
         $this->assertSame(50, $settings->itemsPerPage);
         $this->assertEquals(['sales' => new MailboxConfig('test@example.com')], $settings->mailboxes);
+    }
+
+    public function testAConfiguratorTakesTheObjectsOfItsEnvironment()
+    {
+        $container = $this->load('test', 'closure.php');
+
+        $this->assertSame([['support_email' => 'help@example.com'], ['items_per_page' => 5]], $container->getExtensionConfig('app'));
+
+        $container->compile();
+
+        $this->assertSame(5, $container->get(SettingsConsumer::class)->settings->itemsPerPage);
+    }
+
+    public function testTheWithMethodMatchesTheMembersOfTheClass()
+    {
+        $this->assertTrue(ConfigClassDumper::isWithMethodFresh(SettingsConfig::class), ConfigClassDumper::dumpWithMethod(SettingsConfig::class));
+        $this->assertTrue(ConfigClassDumper::isWithMethodFresh(MailboxConfig::class), ConfigClassDumper::dumpWithMethod(MailboxConfig::class));
     }
 
     public function testTheClassChecksTheConfigurationWhileTheContainerIsCompiled()

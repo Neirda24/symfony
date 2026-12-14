@@ -880,7 +880,8 @@ final class ConfigClass
     private static function exportValue(mixed $value): mixed
     {
         if (\is_array($value)) {
-            return array_map(self::exportValue(...), $value);
+            // an item left to the configurations this one is merged with is no statement
+            return array_map(self::exportValue(...), array_filter($value, static fn (mixed $item): bool => NotSet::Value !== $item));
         }
 
         if (!\is_object($value) || $value instanceof \UnitEnum || $value instanceof \Stringable || $value instanceof \Closure) {
@@ -962,8 +963,10 @@ final class ConfigClass
      * @param class-string $class
      *
      * @return list<Member>
+     *
+     * @internal
      */
-    private static function getMembers(string $class): array
+    public static function getMembers(string $class): array
     {
         if (isset(self::$members[$class])) {
             return self::$members[$class];

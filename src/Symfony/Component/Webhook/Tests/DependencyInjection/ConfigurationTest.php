@@ -11,13 +11,19 @@
 
 namespace Symfony\Component\Webhook\Tests\DependencyInjection;
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\Config\Definition\Mapping\ConfigClassDumper;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
+use Symfony\Component\Webhook\DependencyInjection\Config\NoPrivateNetworkConfig;
+use Symfony\Component\Webhook\DependencyInjection\Config\RoutingConfig;
+use Symfony\Component\Webhook\DependencyInjection\Config\WebhookConfig;
 use Symfony\Component\Webhook\Server\SignatureFormat;
 use Symfony\Component\Webhook\WebhookBundle;
 
@@ -99,20 +105,62 @@ class ConfigurationTest extends TestCase
         $this->assertSame([
             ['no_private_network' => ['enabled' => true, 'allow_list' => ['10.1.2.3']], 'signature_format' => SignatureFormat::Standard, 'routing' => ['github' => ['secret' => '%env(GITHUB_SECRET)%']]],
             ['message_bus' => 'webhook.bus', 'routing' => ['stripe' => ['service' => 'stripe.parser']]],
-            ['timestamp_tolerance' => 60, 'no_private_network' => ['enabled' => false]],
-        ], $configs);
+            ['no_private_network' => false, 'timestamp_tolerance' => '%env(int:WEBHOOK_TOLERANCE)%'],
+        ], $container->resolveEnvPlaceholders($configs, '%%env(%s)%%'));
+        $this->assertEqualsCanonicalizing(['prod', 'test'], $container->getParameter('.container.known_envs'));
 
+        $configs = $container->resolveEnvPlaceholders($configs, '%%env(%s)%%');
+        $configs[2]['timestamp_tolerance'] = 60;
         $config = new Processor()->processConfiguration($extension->getConfiguration([], $container), $configs);
+
+        $this->assertSame(60, $config['timestamp_tolerance']);
 
         $this->assertSame('webhook.bus', $config['message_bus']);
         $this->assertSame('sha256', $config['signing_algorithm']);
         $this->assertSame(SignatureFormat::Standard, $config['signature_format']);
-        $this->assertSame(60, $config['timestamp_tolerance']);
         $this->assertFalse($config['no_private_network']['enabled']);
         $this->assertSame([
             'github' => ['secret' => '%env(GITHUB_SECRET)%', 'service' => 'webhook.request_parser'],
             'stripe' => ['service' => 'stripe.parser', 'secret' => ''],
         ], $config['routing']);
+    }
+
+    #[TestWith([WebhookConfig::class])]
+    #[TestWith([RoutingConfig::class])]
+    #[TestWith([NoPrivateNetworkConfig::class])]
+    public function testTheWithMethodMatchesTheMembersOfTheClass(string $class)
+    {
+        $this->assertTrue(ConfigClassDumper::isWithMethodFresh($class), ConfigClassDumper::dumpWithMethod($class));
+    }
+
+    public function testAnArrayConfigurationConvertsToTheClasses()
+    {
+        $this->assertSame(<<<'PHP'
+            \Symfony\Component\Webhook\DependencyInjection\Config\WebhookConfig::with(
+                messageBus: 'webhook.bus',
+                noPrivateNetwork: \Symfony\Component\Webhook\DependencyInjection\Config\NoPrivateNetworkConfig::with(
+                    allowList: [
+                        '10.1.2.3',
+                    ],
+                ),
+                signatureFormat: 'standard',
+                routing: [
+                    'github' => \Symfony\Component\Webhook\DependencyInjection\Config\RoutingConfig::with(
+                        secret: '%env(GITHUB_SECRET)%',
+                    ),
+                ],
+            )
+            PHP, $code = ConfigClassDumper::dumpConfig(WebhookConfig::class, $config = [
+            'message_bus' => 'webhook.bus',
+            'no_private_network' => ['allow_list' => ['10.1.2.3']],
+            'signature_format' => 'standard',
+            'routing' => ['github' => ['secret' => '%env(GITHUB_SECRET)%']],
+        ]));
+
+        // an array enables the section it configures, which the object states
+        $config['no_private_network'] = ['enabled' => true] + $config['no_private_network'];
+
+        $this->assertSame($config, (new ConfigClass(WebhookConfig::class))->toArray(eval('return '.$code.';')));
     }
 
     private function process(array $config): array

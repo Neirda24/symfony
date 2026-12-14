@@ -13,6 +13,9 @@ namespace Symfony\Component\Webhook\DependencyInjection\Config;
 
 use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
+use Symfony\Component\Config\Definition\Mapping\NotSet;
+use Symfony\Component\Config\Definition\Mapping\Partial;
+use Symfony\Component\Config\Loader\ParamConfigurator;
 use Symfony\Component\Webhook\Server\SignatureFormat;
 
 /**
@@ -46,6 +49,31 @@ final class WebhookConfig
         #[Node(keyAttribute: 'type')]
         public readonly array $routing = [],
     ) {
+    }
+
+    /**
+     * States the members to set, and leaves the other ones to the configurations this one is merged with.
+     *
+     * @param NoPrivateNetworkConfig|Partial<NoPrivateNetworkConfig>|array<string, mixed>|bool|null|NotSet $noPrivateNetwork
+     * @param array<RoutingConfig|Partial<RoutingConfig>|array<string, mixed>>|NotSet $routing
+     *
+     * @return Partial<self>
+     */
+    public static function with(
+        bool|ParamConfigurator|NotSet $enabled = NotSet::Value,
+        string|ParamConfigurator|NotSet $messageBus = NotSet::Value,
+        string|ParamConfigurator|NotSet $httpClient = NotSet::Value,
+        NoPrivateNetworkConfig|Partial|array|bool|null|NotSet $noPrivateNetwork = NotSet::Value,
+        string|ParamConfigurator|NotSet $eventHeaderName = NotSet::Value,
+        string|ParamConfigurator|NotSet $idHeaderName = NotSet::Value,
+        string|ParamConfigurator|NotSet $timestampHeaderName = NotSet::Value,
+        string|ParamConfigurator|NotSet $signatureHeaderName = NotSet::Value,
+        string|ParamConfigurator|NotSet $signingAlgorithm = NotSet::Value,
+        SignatureFormat|string|ParamConfigurator|NotSet $signatureFormat = NotSet::Value,
+        int|ParamConfigurator|NotSet $timestampTolerance = NotSet::Value,
+        array|NotSet $routing = NotSet::Value,
+    ): Partial {
+        return Partial::of(self::class, ...get_defined_vars());
     }
 
     private static function configureNode(ArrayNodeDefinition $node): void

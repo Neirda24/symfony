@@ -12,6 +12,9 @@
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject;
 
 use Symfony\Component\Config\Definition\Attribute\Node;
+use Symfony\Component\Config\Definition\Mapping\NotSet;
+use Symfony\Component\Config\Definition\Mapping\Partial;
+use Symfony\Component\Config\Loader\ParamConfigurator;
 
 final class SettingsConfig
 {
@@ -26,5 +29,20 @@ final class SettingsConfig
         #[Node(keyAttribute: 'name')]
         public readonly array $mailboxes = [],
     ) {
+    }
+
+    /**
+     * States the members to set, and leaves the other ones to the configurations this one is merged with.
+     *
+     * @param array<MailboxConfig|Partial<MailboxConfig>|array<string, mixed>>|NotSet $mailboxes
+     *
+     * @return Partial<self>
+     */
+    public static function with(
+        string|ParamConfigurator|NotSet $supportEmail = NotSet::Value,
+        int|ParamConfigurator|NotSet $itemsPerPage = NotSet::Value,
+        array|NotSet $mailboxes = NotSet::Value,
+    ): Partial {
+        return Partial::of(self::class, ...get_defined_vars());
     }
 }
