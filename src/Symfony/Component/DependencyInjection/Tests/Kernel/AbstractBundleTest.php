@@ -17,6 +17,7 @@ use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\BundleExtension;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\TransportConfig;
 
 class AbstractBundleTest extends TestCase
 {
@@ -83,6 +84,19 @@ class AbstractBundleTest extends TestCase
         $this->assertTrue($container->hasParameter('load_extension.called'));
     }
 
+    public function testLoadConfigHookReceivesTheConfigurationObject()
+    {
+        $bundle = new LoadConfigBundle();
+        $extension = $bundle->getContainerExtension();
+
+        $container = new ContainerBuilder();
+        $container->setParameter('kernel.environment', 'test');
+        $extension->load([['dsn' => 'redis://localhost'], ['debug' => true]], $container);
+
+        $this->assertEquals(new TransportConfig('redis://localhost', true), $bundle->config);
+        $this->assertTrue($container->hasDefinition('transport'));
+    }
+
     public function testBuildHook()
     {
         $bundle = new BuildBundle();
@@ -110,6 +124,17 @@ class LoadExtensionBundle extends AbstractBundle
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
         $builder->setParameter('load_extension.called', true);
+    }
+}
+
+class LoadConfigBundle extends AbstractBundle
+{
+    public ?TransportConfig $config = null;
+
+    public function loadConfig(TransportConfig $config, ContainerConfigurator $container, ContainerBuilder $builder): void
+    {
+        $this->config = $config;
+        $container->services()->set('transport', \stdClass::class)->args([$config->dsn]);
     }
 }
 

@@ -58,6 +58,7 @@ abstract class AbstractExtension extends Extension implements ConfigurableExtens
 
         $callback = function (ContainerConfigurator $configurator) use ($config, $container) {
             $this->loadExtension($config, $configurator, $container);
+            $this->executeConfigLoader($this, $config, $configurator, $container);
         };
 
         $this->executeConfiguratorCallback($container, $callback, $this);

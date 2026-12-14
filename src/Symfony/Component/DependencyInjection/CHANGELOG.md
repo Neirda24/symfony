@@ -5,6 +5,7 @@ CHANGELOG
 ---
 
  * Suggest matching services when a service subscriber requests a type without an alias
+ * Pass the configuration of an `AbstractBundle` or an `AbstractExtension` to its public `loadConfig()` method as an instance of the class of its first parameter, followed by the `ContainerConfigurator` and the `ContainerBuilder` in the order its other parameters ask for them
 
 8.2
 ---

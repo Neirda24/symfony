@@ -1,6 +1,13 @@
 CHANGELOG
 =========
 
+8.3
+---
+
+ * Add `ConfigClass` to derive a configuration tree from the constructor of a class, and to create instances of the class from processed configurations
+ * Add the `#[Node]` attribute to describe the node that a member of a configuration class maps to
+ * Derive the tree of `Configuration` from the class of the first parameter of the public `loadConfig()` method of its subject, before the subject configures it
+
 8.2
 ---
 

@@ -11,10 +11,12 @@
 
 namespace Symfony\Component\DependencyInjection\Extension;
 
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\Config\Loader\DelegatingLoader;
 use Symfony\Component\Config\Loader\LoaderResolver;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Loader\ClosureLoader;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\Loader\DirectoryLoader;
@@ -49,6 +51,27 @@ trait ExtensionTrait
             $instanceof = [];
             $bundleLoader->registerAliasesForSinglyImplementedInterfaces();
         }
+    }
+
+    /**
+     * Calls the loadConfig() method of the subject, if it declares one, with the configuration as an instance of the class of its first parameter.
+     */
+    private function executeConfigLoader(ConfigurableExtensionInterface $subject, array $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
+    {
+        if (!$configClass = ConfigClass::ofSubject($subject)) {
+            return;
+        }
+
+        $arguments = [$configClass->hydrate($config, $this->getAlias())];
+        foreach (\array_slice((new \ReflectionMethod($subject, 'loadConfig'))->getParameters(), 1) as $parameter) {
+            $arguments[] = match ((string) $parameter->getType()) {
+                ContainerConfigurator::class => $configurator,
+                ContainerBuilder::class => $container,
+                default => throw new LogicException(\sprintf('The parameter "$%s" of "%s::loadConfig()" must be typed with "%s" or "%s".', $parameter->name, $subject::class, ContainerConfigurator::class, ContainerBuilder::class)),
+            };
+        }
+
+        $subject->loadConfig(...$arguments);
     }
 
     private function createContainerLoader(ContainerBuilder $container, ?string $env, bool $prepend): DelegatingLoader

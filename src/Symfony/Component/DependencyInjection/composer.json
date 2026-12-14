@@ -23,14 +23,15 @@
         "symfony/var-exporter": "^8.1"
     },
     "require-dev": {
-        "symfony/config": "^7.4|^8.0",
+        "symfony/config": "^8.3",
         "symfony/expression-language": "^7.4|^8.0",
         "symfony/routing": "^8.2",
+        "symfony/type-info": "^8.3",
         "symfony/yaml": "^7.4|^8.0"
     },
     "conflict": {
         "ext-psr": "<1.1|>=2",
-        "symfony/config": "<8.2",
+        "symfony/config": "<8.3",
         "symfony/http-kernel": "<8.2"
     },
     "provide": {

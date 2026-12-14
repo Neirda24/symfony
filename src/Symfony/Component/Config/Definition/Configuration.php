@@ -14,6 +14,7 @@ namespace Symfony\Component\Config\Definition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\Config\Definition\Loader\DefinitionFileLoader;
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
@@ -37,6 +38,7 @@ class Configuration implements ConfigurationInterface
     public function getConfigTreeBuilder(): TreeBuilder
     {
         $treeBuilder = new TreeBuilder($this->alias, 'array');
+        ConfigClass::ofSubject($this->subject)?->configure($treeBuilder->getRootNode());
         $file = (new \ReflectionObject($this->subject))->getFileName();
         $loader = new DefinitionFileLoader($treeBuilder, new FileLocator(\dirname($file)), $this->container);
         $configurator = new DefinitionConfigurator($treeBuilder, $loader, $file, $file);
