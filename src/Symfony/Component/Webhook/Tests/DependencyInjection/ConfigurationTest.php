@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
+use Symfony\Component\Webhook\Server\SignatureFormat;
 use Symfony\Component\Webhook\WebhookBundle;
 
 class ConfigurationTest extends TestCase
@@ -35,7 +36,7 @@ class ConfigurationTest extends TestCase
             'timestamp_header_name' => 'Webhook-Timestamp',
             'signature_header_name' => 'Webhook-Signature',
             'signing_algorithm' => 'sha256',
-            'signature_format' => 'legacy',
+            'signature_format' => SignatureFormat::Legacy,
             'timestamp_tolerance' => 300,
             'routing' => [],
         ], $this->process([]));

@@ -22,8 +22,8 @@ use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\Messenger\MessengerBundle;
 use Symfony\Component\RemoteEvent\RemoteEventBundle;
 use Symfony\Component\Webhook\Client\RequestParserInterface;
+use Symfony\Component\Webhook\DependencyInjection\Config\WebhookConfig;
 use Symfony\Component\Webhook\DependencyInjection\RemoveMissingDependenciesPass;
-use Symfony\Component\Webhook\Server\SignatureFormat;
 
 /**
  * Provides the services that send and receive webhooks.
@@ -45,68 +45,13 @@ class WebhookBundle extends AbstractBundle
 
     public function configure(DefinitionConfigurator $definition): void
     {
-        $definition->rootNode()
-            ->canBeDisabled()
-            ->children()
-                ->scalarNode('message_bus')->resolvesAtCompileTime()->defaultValue('messenger.default_bus')->info('The message bus to use.')->end()
-                ->scalarNode('http_client')->resolvesAtCompileTime()->defaultValue('http_client')->info('The HTTP client to use to send webhooks.')->end()
-                ->arrayNode('no_private_network')
-                    ->info('Refuse to send webhooks to URLs that resolve to a private network.')
-                    ->canBeEnabled()
-                    ->children()
-                        ->arrayNode('subnets')
-                            ->info('Subnets in CIDR notation to consider private. Defaults to the standard private subnets.')
-                            ->beforeNormalization()->ifString()->then(static fn ($v) => [$v])->end()
-                            ->scalarPrototype()->end()
-                            ->defaultNull()
-                        ->end()
-                        ->arrayNode('allow_list')
-                            ->info('IPs or subnets in CIDR notation to send to even when they match the private subnets.')
-                            ->beforeNormalization()->ifString()->then(static fn ($v) => [$v])->end()
-                            ->scalarPrototype()->end()
-                        ->end()
-                    ->end()
-                ->end()
-                ->scalarNode('event_header_name')->defaultValue('Webhook-Event')->end()
-                ->scalarNode('id_header_name')->defaultValue('Webhook-Id')->end()
-                ->scalarNode('timestamp_header_name')->defaultValue('Webhook-Timestamp')->end()
-                ->scalarNode('signature_header_name')->defaultValue('Webhook-Signature')->end()
-                ->scalarNode('signing_algorithm')->defaultValue('sha256')->end()
-                ->enumNode('signature_format')
-                    ->resolvesAtCompileTime()
-                    ->info('The signature scheme to emit and to require: "legacy" (default) for Symfony\'s historical "<algo>=<hex>" over the event name, the id and the body; "standard" for the Standard Webhooks "v1,<base64>" over the id, the timestamp and the body, which moves the event name from the "Webhook-Event" header to the payload\'s "type" key; "transitional" for both at once, during a migration.')
-                    ->values(['legacy', 'standard', 'transitional'])
-                    ->defaultValue('legacy')
-                ->end()
-                ->integerNode('timestamp_tolerance')
-                    ->info('How far, in seconds, an incoming Standard Webhooks timestamp may be from the current time before the request is rejected as a replay. Set to 0 to accept any timestamp. Legacy signatures carry no timestamp and are never bounded.')
-                    ->defaultValue(300)
-                    ->min(0)
-                ->end()
-                ->arrayNode('routing')
-                    ->normalizeKeys(false)
-                    ->useAttributeAsKey('type')
-                    ->prototype('array')
-                        ->children()
-                        ->scalarNode('service')
-                            ->resolvesAtCompileTime()
-                            ->info('The id of the request parser service for this type of webhook; defaults to the generic parser of the component, which checks the signature scheme set in "signature_format".')
-                            ->defaultValue('webhook.request_parser')
-                            ->cannotBeEmpty()
-                        ->end()
-                        ->scalarNode('secret')
-                            ->defaultValue('')
-                            ->info('The secret used to verify incoming request signatures. It must be set in production: with an empty value, depending on the parser, requests from any sender are accepted or every request is rejected.')
-                        ->end()
-                    ->end()
-                ->end()
-            ->end()
-        ;
+        // the root of a tree is no member of a class, so its section is made disableable here
+        $definition->rootNode()->canBeDisabled();
     }
 
-    public function loadExtension(array $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
+    public function loadConfig(WebhookConfig $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
     {
-        if (!$config['enabled']) {
+        if (!$config->enabled) {
             return;
         }
 
@@ -115,65 +60,63 @@ class WebhookBundle extends AbstractBundle
 
         $parsers = [];
         $secrets = [];
-        foreach ($config['routing'] as $type => $cfg) {
+        foreach ($config->routing as $type => $routing) {
             $parsers[$type] = [
-                'parser' => new Reference($cfg['service']),
-                'secret' => $cfg['secret'],
+                'parser' => new Reference($routing->service),
+                'secret' => $routing->secret,
             ];
 
-            if ('webhook.request_parser' === $cfg['service']) {
-                $secrets[$type] = $cfg['secret'];
+            if ('webhook.request_parser' === $routing->service) {
+                $secrets[$type] = $routing->secret;
             }
         }
 
         $controller = $container->getDefinition('webhook.controller');
         $controller->replaceArgument(0, $parsers);
-        $controller->replaceArgument(1, new Reference($config['message_bus']));
-
-        $signatureFormat = SignatureFormat::from($config['signature_format']);
+        $controller->replaceArgument(1, new Reference($config->messageBus));
 
         $container->getDefinition('webhook.body_configurator.json')
             ->replaceArgument(0, new Reference('webhook.payload_serializer.serializer'))
-            ->replaceArgument(1, $signatureFormat);
+            ->replaceArgument(1, $config->signatureFormat);
 
         $container->getDefinition('webhook.headers_configurator')
-            ->replaceArgument(0, $config['event_header_name'])
-            ->replaceArgument(1, $config['id_header_name'])
-            ->replaceArgument(2, $config['timestamp_header_name'])
-            ->replaceArgument(4, $signatureFormat);
+            ->replaceArgument(0, $config->eventHeaderName)
+            ->replaceArgument(1, $config->idHeaderName)
+            ->replaceArgument(2, $config->timestampHeaderName)
+            ->replaceArgument(4, $config->signatureFormat);
 
         $container->getDefinition('webhook.signer')
-            ->replaceArgument(0, $config['signing_algorithm'])
-            ->replaceArgument(1, $config['signature_header_name'])
-            ->replaceArgument(2, $signatureFormat)
-            ->replaceArgument(3, $config['timestamp_header_name']);
+            ->replaceArgument(0, $config->signingAlgorithm)
+            ->replaceArgument(1, $config->signatureHeaderName)
+            ->replaceArgument(2, $config->signatureFormat)
+            ->replaceArgument(3, $config->timestampHeaderName);
 
         $container->getDefinition('webhook.request_parser')
-            ->replaceArgument(0, $config['signing_algorithm'])
-            ->replaceArgument(1, $config['signature_header_name'])
-            ->replaceArgument(2, $config['event_header_name'])
-            ->replaceArgument(3, $config['id_header_name'])
-            ->replaceArgument(4, $config['timestamp_header_name'])
-            ->replaceArgument(5, $signatureFormat)
-            ->replaceArgument(6, $config['timestamp_tolerance']);
+            ->replaceArgument(0, $config->signingAlgorithm)
+            ->replaceArgument(1, $config->signatureHeaderName)
+            ->replaceArgument(2, $config->eventHeaderName)
+            ->replaceArgument(3, $config->idHeaderName)
+            ->replaceArgument(4, $config->timestampHeaderName)
+            ->replaceArgument(5, $config->signatureFormat)
+            ->replaceArgument(6, $config->timestampTolerance);
 
         $container->getDefinition('webhook.test.request_factory')
             ->replaceArgument(0, $secrets)
-            ->replaceArgument(1, $config['signing_algorithm'])
-            ->replaceArgument(2, $config['signature_header_name'])
-            ->replaceArgument(3, $config['event_header_name'])
-            ->replaceArgument(4, $config['id_header_name'])
-            ->replaceArgument(5, $config['timestamp_header_name'])
-            ->replaceArgument(6, $signatureFormat);
+            ->replaceArgument(1, $config->signingAlgorithm)
+            ->replaceArgument(2, $config->signatureHeaderName)
+            ->replaceArgument(3, $config->eventHeaderName)
+            ->replaceArgument(4, $config->idHeaderName)
+            ->replaceArgument(5, $config->timestampHeaderName)
+            ->replaceArgument(6, $config->signatureFormat);
 
-        $clientId = $config['http_client'];
+        $clientId = $config->httpClient;
 
-        if ($config['no_private_network']['enabled']) {
+        if ($noPrivateNetwork = $config->noPrivateNetwork) {
             $httpClient = $container->register('webhook.http_client', NoPrivateNetworkHttpClient::class)
                 ->setArguments([
                     new Reference($clientId),
-                    $config['no_private_network']['subnets'],
-                    $config['no_private_network']['allow_list'],
+                    $noPrivateNetwork->subnets,
+                    $noPrivateNetwork->allowList,
                 ])
                 ->addTag('kernel.reset', ['method' => 'reset']);
 
