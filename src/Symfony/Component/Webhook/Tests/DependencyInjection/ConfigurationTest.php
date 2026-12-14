@@ -15,6 +15,9 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
+use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
 use Symfony\Component\Webhook\Server\SignatureFormat;
 use Symfony\Component\Webhook\WebhookBundle;
 
@@ -83,6 +86,33 @@ class ConfigurationTest extends TestCase
         $this->expectExceptionMessage('The value -1 is too small for path "webhook.timestamp_tolerance". Should be greater than or equal to 0');
 
         $this->process(['timestamp_tolerance' => -1]);
+    }
+
+    public function testObjectsConfigureTheBundleFromAPhpFile()
+    {
+        $container = new ContainerBuilder();
+        $container->registerExtension($extension = new WebhookBundle()->getContainerExtension());
+        new PhpFileLoader($container, new FileLocator(\dirname(__DIR__).'/Fixtures/config'), 'prod')->load('webhook.php');
+
+        $configs = $container->getExtensionConfig('webhook');
+
+        $this->assertSame([
+            ['no_private_network' => ['enabled' => true, 'allow_list' => ['10.1.2.3']], 'signature_format' => SignatureFormat::Standard, 'routing' => ['github' => ['secret' => '%env(GITHUB_SECRET)%']]],
+            ['message_bus' => 'webhook.bus', 'routing' => ['stripe' => ['service' => 'stripe.parser']]],
+            ['timestamp_tolerance' => 60, 'no_private_network' => ['enabled' => false]],
+        ], $configs);
+
+        $config = new Processor()->processConfiguration($extension->getConfiguration([], $container), $configs);
+
+        $this->assertSame('webhook.bus', $config['message_bus']);
+        $this->assertSame('sha256', $config['signing_algorithm']);
+        $this->assertSame(SignatureFormat::Standard, $config['signature_format']);
+        $this->assertSame(60, $config['timestamp_tolerance']);
+        $this->assertFalse($config['no_private_network']['enabled']);
+        $this->assertSame([
+            'github' => ['secret' => '%env(GITHUB_SECRET)%', 'service' => 'webhook.request_parser'],
+            'stripe' => ['service' => 'stripe.parser', 'secret' => ''],
+        ], $config['routing']);
     }
 
     private function process(array $config): array

@@ -22,7 +22,9 @@ use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\NumericNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\NodeInterface;
 use Symfony\Component\Config\Definition\PrototypedArrayNode;
+use Symfony\Component\Config\Loader\ParamConfigurator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -160,17 +162,24 @@ final class ConfigClass
     }
 
     /**
-     * Turns an instance into the configuration it stands for, without the values that the tree would default to, so that it can be merged with others.
+     * Turns an instance into the configuration it stands for without the members that hold their default, or a Partial into the members it states.
      *
-     * @param T $config
+     * @param T|Partial<T> $config
+     *
+     * @throws InvalidConfigurationException when the object does not match its configuration class
      */
     public function toArray(object $config): array
     {
-        if (!$config instanceof $this->class) {
-            throw new \InvalidArgumentException(\sprintf('Expected an instance of "%s", got "%s".', $this->class, get_debug_type($config)));
+        $class = $config instanceof Partial ? $config->class : $config::class;
+
+        if (!is_a($class, $this->class, true)) {
+            throw new \InvalidArgumentException(\sprintf('Expected an instance of "%s" or a partial one, got "%s".', $this->class, $config instanceof Partial ? 'Partial<'.$class.'>' : get_debug_type($config)));
         }
 
-        return self::withoutDefaults($this->createTreeBuilder('root')->buildTree(), self::dehydrate($config));
+        // the tree gives the defaults that the members are compared to, which hooks can set apart from the ones of the class
+        $node = (new self($class))->createTreeBuilder('config')->buildTree();
+
+        return $config instanceof Partial ? self::exportPartial($config, $node) : self::exportObject($config, null, $node);
     }
 
     /**
@@ -261,7 +270,7 @@ final class ConfigClass
         }
 
         if ($hasDefault) {
-            $node->defaultValue(self::dehydrate($default));
+            $node->defaultValue(self::describeMemberValue($member, $default));
         } elseif ($requirable) {
             $node->isRequired();
         }
@@ -463,7 +472,7 @@ final class ConfigClass
             // as for a derived node, the children of the node give the defaults of a class
             $node->addDefaultsIfNotSet();
         } else {
-            $node->defaultValue((self::describeTypedMember($member, $default) ?? [self::dehydrate($default)])[0]);
+            $node->defaultValue(self::describeMemberValue($member, $default));
         }
 
         self::applyNodeAttribute($node, $member, $class);
@@ -745,26 +754,179 @@ final class ConfigClass
         return $array;
     }
 
-    private static function withoutDefaults(ArrayNode $node, array $values): array
+    /**
+     * @param ArrayNode|null $node The node of the class in the tree, whose defaults the members are compared to
+     */
+    private static function exportObject(object $object, ?object $defaults, ?ArrayNode $node): array
     {
-        $children = $node->getChildren();
+        $children = $node?->getChildren() ?? [];
+        $array = [];
 
-        foreach ($values as $key => $value) {
-            if (!$child = $children[$key] ?? null) {
-                continue;
+        foreach (self::getMembers($object::class) as $member) {
+            [$readable, $value] = self::readMember($object, $member);
+
+            if (!$readable) {
+                throw new InvalidConfigurationException(\sprintf('The object of type "%s" cannot be turned into a configuration, as its member "$%s" cannot be read.', $object::class, $member->name));
             }
 
-            if ($child instanceof ArrayNode && !$child instanceof PrototypedArrayNode && \is_array($value)) {
-                // a section left with no value is dropped, unless it must be set
-                if (!($values[$key] = self::withoutDefaults($child, $value)) && $child->hasDefaultValue()) {
-                    unset($values[$key]);
-                }
-            } elseif ($child->hasDefaultValue() && $child->getDefaultValue() === $value) {
-                unset($values[$key]);
+            [$hasDefault, $default] = null !== $defaults ? self::readMember($defaults, $member) : [false, null];
+
+            if (!$hasDefault) {
+                $hasDefault = $member->hasDefault;
+                $default = $member->default;
+            }
+
+            $child = $children[$member->key] ?? null;
+            $exported = self::exportMember($member, $value, $default, $child, true);
+
+            if (!$hasDefault || !self::holdsDefault($member, $value, $default, $exported, $child)) {
+                $array[$member->key] = $exported;
             }
         }
 
-        return $values;
+        return $array;
+    }
+
+    private static function exportPartial(Partial $partial, ?ArrayNode $node): array
+    {
+        $members = array_column(self::getMembers($partial->class), null, 'name');
+        $children = $node?->getChildren() ?? [];
+        $array = [];
+
+        foreach ($partial->values as $name => $value) {
+            if (!$member = $members[$name] ?? null) {
+                throw new InvalidConfigurationException(\sprintf('The configuration class "%s" has no member "$%s", it has "$%s".', $partial->class, $name, implode('", "$', array_keys($members))));
+            }
+
+            $array[$member->key] = self::exportMember($member, $value, $member->default, $children[$member->key] ?? null, false);
+        }
+
+        return $array;
+    }
+
+    /**
+     * @param bool $sparse Whether the value is a member of an instance, which states all its members, rather than of a Partial
+     */
+    private static function exportMember(Member $member, mixed $value, mixed $default, ?NodeInterface $node, bool $sparse): mixed
+    {
+        $nullable = $member->type instanceof NullableType;
+        $type = $nullable ? $member->type->getWrappedType() : $member->type;
+
+        if (null === $value) {
+            return $nullable && self::isSection($member) ? ['enabled' => false] : null;
+        }
+
+        if (null !== $member->node?->types && self::isClassType($type)) {
+            return self::exportVariant($member, $value, $default, $node);
+        }
+
+        if (null !== $factory = self::getValueFactory($type, $member->node)) {
+            return \is_array($value) || $value instanceof ParamConfigurator ? self::exportValue($value) : self::describeValueObject($value, $factory[1]);
+        }
+
+        if ($type instanceof CollectionType && \is_array($value)) {
+            $itemType = $type->getCollectionValueType();
+            $item = new Member($member->name, $member->key, $itemType instanceof NullableType ? $itemType->getWrappedType() : $itemType, false, null, $member->node);
+            $prototype = $node instanceof PrototypedArrayNode ? $node->getPrototype() : null;
+
+            foreach ($value as $key => $itemValue) {
+                $value[$key] = self::exportMember($item, $itemValue, null, $prototype, true);
+            }
+
+            return $value;
+        }
+
+        if (!self::isSection($member)) {
+            return self::exportValue($value);
+        }
+
+        $class = $type->getClassName();
+        $section = $node instanceof ArrayNode ? $node : null;
+
+        if ($value instanceof Partial && is_a($value->class, $class, true)) {
+            $array = self::exportPartial($value, $section);
+        } elseif ($value instanceof $class) {
+            $array = self::exportObject($value, $default instanceof $class ? $default : null, $section);
+        } else {
+            return self::exportValue($value);
+        }
+
+        // enabling a section that is enabled by default is no statement of the object
+        return $nullable && (!$sparse || null === $default) ? ['enabled' => true] + $array : $array;
+    }
+
+    /**
+     * Turns the value of a polymorphic member into the configuration of its type, under the key of the type.
+     */
+    private static function exportVariant(Member $member, mixed $value, mixed $default, ?NodeInterface $node): mixed
+    {
+        if (!\is_object($value) || $value instanceof ParamConfigurator) {
+            return self::exportValue($value);
+        }
+
+        $class = $value instanceof Partial ? $value->class : $value::class;
+
+        if (false === $name = array_search($class, $member->node->types, true)) {
+            throw new InvalidConfigurationException(\sprintf('The class "%s" has no key in #[Node(types: [...])] of the member "$%s".', $class, $member->name));
+        }
+
+        $variant = $node instanceof ArrayNode ? $node->getChildren()[$name] ?? null : null;
+        $variant = $variant instanceof ArrayNode ? $variant : null;
+        $array = [$name => $value instanceof Partial ? self::exportPartial($value, $variant) : self::exportObject($value, $default instanceof $class ? $default : null, $variant)];
+
+        return $array + (null !== $member->node->typeKey ? [$member->node->typeKey => $name] : []);
+    }
+
+    private static function exportValue(mixed $value): mixed
+    {
+        if (\is_array($value)) {
+            return array_map(self::exportValue(...), $value);
+        }
+
+        if (!\is_object($value) || $value instanceof \UnitEnum || $value instanceof \Stringable || $value instanceof \Closure) {
+            return $value;
+        }
+
+        // no member types the object, so it is compared to the defaults of its own class
+        return (new self($value instanceof Partial ? $value->class : $value::class))->toArray($value);
+    }
+
+    /**
+     * Tells whether a member of an instance holds the value it gets when no configuration sets it, the default of the class and of its node.
+     */
+    private static function holdsDefault(Member $member, mixed $value, mixed $default, mixed $exported, ?NodeInterface $node): bool
+    {
+        if (self::isSection($member)) {
+            // the members of a section are compared one by one, and a section enabled by default is enabled by no statement
+            return null === $value ? null === $default : [] === $exported;
+        }
+
+        if (!self::same($value, $default)) {
+            return false;
+        }
+
+        // a hook can give the node another default than the class, which the processed configuration then holds
+        return !$node?->hasDefaultValue() || self::describeMemberValue($member, $value) === $node->getDefaultValue();
+    }
+
+    private static function same(mixed $a, mixed $b): bool
+    {
+        if (\is_object($a) && \is_object($b) && !$a instanceof \UnitEnum) {
+            // PHP cannot compare DateInterval objects with ==
+            return $a::class === $b::class && ($a instanceof \DateInterval ? (array) $a == (array) $b : $a == $b);
+        }
+
+        if (!\is_array($a) || !\is_array($b) || array_keys($a) !== array_keys($b)) {
+            return $a === $b;
+        }
+
+        foreach ($a as $key => $value) {
+            if (!self::same($value, $b[$key])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -913,12 +1075,7 @@ final class ConfigClass
             $node = $children->node($member->key, $factory[1]);
 
             if ($hasDefault) {
-                $described = self::describeValueObject($default);
-                $node->defaultValue(\is_string($described) && is_numeric($described) ? match ($factory[1]) {
-                    'integer' => (int) $described,
-                    'float' => (float) $described,
-                    default => $described,
-                } : $described);
+                $node->defaultValue(self::describeValueObject($default, $factory[1]));
             } elseif ($requirable) {
                 $node->isRequired();
             }
@@ -1140,11 +1297,13 @@ final class ConfigClass
     }
 
     /**
-     * Turns the default value of a value object into the scalar that the configuration tree describes.
+     * Turns a value object into the scalar of the node that its factory reads.
+     *
+     * @param 'string'|'integer'|'float'|'boolean'|'scalar' $nodeType
      */
-    private static function describeValueObject(mixed $value): mixed
+    private static function describeValueObject(mixed $value, string $nodeType): mixed
     {
-        return match (true) {
+        $described = match (true) {
             null === $value, \is_scalar($value) => $value,
             $value instanceof \DateTimeInterface => $value->format(\DATE_ATOM),
             $value instanceof \DateTimeZone => $value->getName(),
@@ -1153,6 +1312,30 @@ final class ConfigClass
             $value instanceof \Stringable => (string) $value,
             default => throw new \LogicException(\sprintf('The default value of type "%s" cannot be described by the configuration tree, as it does not implement "Stringable".', get_debug_type($value))),
         };
+
+        return \is_string($described) && is_numeric($described) ? match ($nodeType) {
+            'integer' => (int) $described,
+            'float' => (float) $described,
+            default => $described,
+        } : $described;
+    }
+
+    /**
+     * Describes a value of a member as the configuration tree holds it, as its default for instance.
+     */
+    private static function describeMemberValue(Member $member, mixed $value): mixed
+    {
+        return (self::describeTypedMember($member, $value) ?? [self::dehydrate($value)])[0];
+    }
+
+    /**
+     * Tells whether a member holds an instance of a configuration class, rather than a value object or one of several classes.
+     */
+    private static function isSection(Member $member): bool
+    {
+        $type = $member->type instanceof NullableType ? $member->type->getWrappedType() : $member->type;
+
+        return $type instanceof ObjectType && !$type instanceof EnumType && null === $member->node?->types && null === self::getValueFactory($type, $member->node);
     }
 
     /**
@@ -1174,11 +1357,11 @@ final class ConfigClass
             return [[$name => self::dehydrate($value)] + (null !== $member->node->typeKey ? [$member->node->typeKey => $name] : [])];
         }
 
-        if ($type instanceof CollectionType && null !== self::getValueFactory($type->getCollectionValueType(), $member->node)) {
-            return [array_map(self::describeValueObject(...), $value ?? [])];
+        if ($type instanceof CollectionType && null !== $factory = self::getValueFactory($type->getCollectionValueType(), $member->node)) {
+            return [array_map(static fn (mixed $item): mixed => self::describeValueObject($item, $factory[1]), $value ?? [])];
         }
 
-        return null !== self::getValueFactory($type, $member->node) ? [self::describeValueObject($value)] : null;
+        return null !== ($factory = self::getValueFactory($type, $member->node)) ? [self::describeValueObject($value, $factory[1])] : null;
     }
 
     private static function applyRefinement(NodeDefinition $node, Refinement $refinement): void

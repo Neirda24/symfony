@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DependencyInjection\Loader;
 
+use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\DependencyInjection\Attribute\When;
 use Symfony\Component\DependencyInjection\Attribute\WhenNot;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -67,7 +68,8 @@ class PhpFileLoader extends FileLoader
 
             if (\is_object($result) && \is_callable($result)) {
                 $this->callConfigurator($result, new ContainerConfigurator($this->container, $this, $this->instanceof, $path, $resource, $this->env), $path);
-            } elseif (\is_array($result)) {
+            } elseif (\is_array($result) || \is_object($result)) {
+                $result = \is_array($result) ? $result : [$result];
                 ++$this->importing;
                 try {
                     $this->loadContent([
@@ -88,7 +90,8 @@ class PhpFileLoader extends FileLoader
                             $this->container->setParameter('.container.known_envs', array_keys($knownEnvs + [substr($namespace, 5) => true]));
                             continue;
                         }
-                        $this->loadExtensionConfig($namespace, ContainerConfigurator::processValue($config));
+                        $namespace = \is_int($namespace) ? $this->getNamespaceOfConfigObject($config, $path) : $namespace;
+                        $this->loadExtensionConfig($namespace, ContainerConfigurator::processValue(ContainerConfigurator::exportConfigObjects($config, $namespace, $path)));
                     }
 
                     // per-env configuration
@@ -105,7 +108,8 @@ class PhpFileLoader extends FileLoader
 
                         foreach ($result[$when] as $namespace => $config) {
                             if (!\in_array($namespace, ['imports', 'parameters', 'services'], true) && !str_starts_with($namespace, 'when@')) {
-                                $this->loadExtensionConfig($namespace, ContainerConfigurator::processValue($config));
+                                $namespace = \is_int($namespace) ? $this->getNamespaceOfConfigObject($config, $path) : $namespace;
+                                $this->loadExtensionConfig($namespace, ContainerConfigurator::processValue(ContainerConfigurator::exportConfigObjects($config, $namespace, $path)));
                             }
                         }
                     }
@@ -134,6 +138,26 @@ class PhpFileLoader extends FileLoader
         }
 
         return 'php' === $type;
+    }
+
+    /**
+     * Returns the alias of the extension that declares its configuration with the class of the given object.
+     */
+    private function getNamespaceOfConfigObject(mixed $config, string $path): string
+    {
+        if (!\is_object($config)) {
+            throw new InvalidArgumentException(\sprintf('The configuration at a numeric key must be a configuration object, "%s" given in "%s".', get_debug_type($config), $path));
+        }
+
+        $class = $config instanceof Partial ? $config->class : $config::class;
+
+        foreach ($this->container->getExtensions() as $extension) {
+            if (method_exists($extension, 'getConfigClass') && $class === $extension->getConfigClass()) {
+                return $extension->getAlias();
+            }
+        }
+
+        throw new InvalidArgumentException(\sprintf('No registered extension declares its configuration with the "%s" class, in "%s".', $class, $path));
     }
 
     /**

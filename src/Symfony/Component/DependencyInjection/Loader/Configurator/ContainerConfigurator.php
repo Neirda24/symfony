@@ -11,7 +11,9 @@
 
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\Config\Loader\ParamConfigurator;
 use Symfony\Component\DependencyInjection\Argument\AbstractArgument;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
@@ -49,15 +51,37 @@ class ContainerConfigurator extends AbstractConfigurator
     }
 
     /**
-     * @param mixed $config The configuration, or an instance of the configuration class of the extension that stands for its values apart from the defaults
+     * Replaces the configuration objects of an extension config by the arrays they stand for.
+     *
+     * @internal
+     */
+    final public static function exportConfigObjects(mixed $config, string $namespace, string $file): mixed
+    {
+        if (\is_array($config)) {
+            foreach ($config as $k => $v) {
+                $config[$k] = self::exportConfigObjects($v, $namespace, $file);
+            }
+
+            return $config;
+        }
+
+        if (!\is_object($config) || $config instanceof ParamConfigurator || $config instanceof \UnitEnum || $config instanceof \Closure || $config instanceof AbstractConfigurator) {
+            return $config;
+        }
+
+        try {
+            return (new ConfigClass($config instanceof Partial ? $config->class : $config::class))->toArray($config);
+        } catch (InvalidConfigurationException|\LogicException $e) {
+            throw new InvalidArgumentException(\sprintf('The object of type "%s" cannot configure "%s" in "%s": ', get_debug_type($config), $namespace, $file).$e->getMessage(), 0, $e);
+        }
+    }
+
+    /**
+     * @param mixed $config The configuration, in which instances of configuration classes stand for their values apart from the defaults
      */
     final public function extension(string $namespace, mixed $config, bool $prepend = false): void
     {
-        if (\is_object($config) && !$config instanceof ParamConfigurator && !$config instanceof \UnitEnum && !$config instanceof \Closure) {
-            $config = (new ConfigClass($config::class))->toArray($config);
-        }
-
-        $config = static::processValue($config) ?? [];
+        $config = static::processValue(self::exportConfigObjects($config, $namespace, $this->file)) ?? [];
 
         if ($prepend) {
             if (\is_array($config)) {

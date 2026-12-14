@@ -17,7 +17,8 @@ CHANGELOG
  * Leave the members whose env var their type cannot hold uninitialized, throwing once they are read, instead of rejecting the configuration
  * Add a union of shapes per type to the shapes generated for a section with a `typeKey`
  * Add `ConfigClass::map()` to describe the instances of a configuration class, such as service definitions, instead of creating them
- * Add `ConfigClass::toArray()` to turn an instance into the configuration it stands for, without the values the tree defaults to
+ * Add `ConfigClass::toArray()` to turn an instance of a configuration class into the configuration it stands for, without the members that hold their default value, so that it merges with other configurations
+ * Add `Partial` to set some members of a configuration class and leave the other ones to the configurations it is merged with
 
 8.2
 ---

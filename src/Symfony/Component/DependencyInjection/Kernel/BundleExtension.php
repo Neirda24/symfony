@@ -13,6 +13,7 @@ namespace Symfony\Component\DependencyInjection\Kernel;
 
 use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\ConfigurableExtensionInterface;
 use Symfony\Component\DependencyInjection\Extension\Extension;
@@ -43,6 +44,14 @@ class BundleExtension extends Extension implements PrependExtensionInterface
     public function getAlias(): string
     {
         return $this->alias;
+    }
+
+    /**
+     * @return class-string|null
+     */
+    public function getConfigClass(): ?string
+    {
+        return ConfigClass::ofSubject($this->subject)?->getClass();
     }
 
     public function prepend(ContainerBuilder $container): void

@@ -19,6 +19,7 @@ use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Dumper\YamlReferenceDumper;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\AcmeConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\AttributeItemsConfig;
@@ -510,6 +511,65 @@ class ConfigClassTest extends TestCase
         $this->expectExceptionMessage('The value "none" is not allowed for path "acme.same_site". Permissible values: "lax", "strict".');
 
         $this->process(AttributeItemsConfig::class, [['same_site' => 'none']]);
+    }
+
+    public function testAnObjectStatesOnlyTheMembersThatDifferFromTheirDefault()
+    {
+        $this->assertSame(['api_key' => 'secret'], (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig('secret')));
+        $this->assertSame(['api_key' => 'secret'], (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig('secret', cache: new CacheConfig(ttl: 60), secondaryCache: new CacheConfig())));
+
+        $this->assertSame([
+            'api_key' => 'secret',
+            'timeout' => 10,
+            'mode' => Mode::Safe,
+            'cache' => ['pool' => 'cache.acme', 'ttl' => 3600],
+            'logger' => ['enabled' => true, 'channel' => 'acme'],
+            'secondary_cache' => ['enabled' => false],
+            'clients' => ['main' => ['name' => 'main', 'base_uri' => 'https://example.com']],
+        ], (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig(
+            'secret',
+            timeout: 10,
+            mode: Mode::Safe,
+            cache: new CacheConfig(pool: 'cache.acme'),
+            logger: new LoggerConfig('acme'),
+            secondaryCache: null,
+            clients: ['main' => new ClientConfig('main', 'https://example.com')],
+        )));
+    }
+
+    public function testAnObjectDoesNotResetWhatAnotherFileSets()
+    {
+        $config = $this->process(AcmeConfig::class, [
+            ['api_key' => 'secret', 'timeout' => 10, 'logger' => ['channel' => 'acme'], 'clients' => ['main' => ['base_uri' => 'https://example.com']]],
+            (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig('other', ratio: 0.9, clients: ['main' => Partial::of(ClientConfig::class, scopes: ['read'])])),
+        ]);
+
+        $this->assertSame('other', $config->apiKey);
+        $this->assertSame(10, $config->timeout);
+        $this->assertSame(0.9, $config->ratio);
+        $this->assertSame('acme', $config->logger->channel);
+        $this->assertSame('https://example.com', $config->clients['main']->baseUri);
+        $this->assertSame(['read'], $config->clients['main']->scopes);
+    }
+
+    public function testAPartialObjectStatesTheMembersItIsGiven()
+    {
+        $partial = Partial::of(AcmeConfig::class, timeout: '%env(int:ACME_TIMEOUT)%', debug: false, logger: Partial::of(LoggerConfig::class, level: 'debug'), secondaryCache: null);
+
+        $this->assertSame([
+            'timeout' => '%env(int:ACME_TIMEOUT)%',
+            'debug' => false,
+            'logger' => ['enabled' => true, 'level' => 'debug'],
+            'secondary_cache' => ['enabled' => false],
+        ], (new ConfigClass(AcmeConfig::class))->toArray($partial));
+    }
+
+    public function testAPartialObjectRejectsUnknownMembers()
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('has no member "$timeOut", it has "$apiKey", "$timeout"');
+
+        (new ConfigClass(AcmeConfig::class))->toArray(Partial::of(AcmeConfig::class, timeOut: 10));
     }
 
     /**

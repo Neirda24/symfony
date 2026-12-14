@@ -8,7 +8,9 @@ CHANGELOG
  * Add `TypedConfigExtensionInterface`: an `AbstractBundle` or an `AbstractExtension` that implements it receives its configuration in its public `loadConfig()` method, as an instance of the class of its first parameter, followed by the `ContainerConfigurator` and the `ContainerBuilder` in the order its other parameters ask for them; a `loadConfig()` method that asks only for these receives no configuration
  * Deprecate declaring a `loadConfig()` method in an `AbstractBundle` or an `AbstractExtension` that does not implement `TypedConfigExtensionInterface`, as the method will receive the configuration in 9.0
  * Add the `#[AsConfigService]` attribute to register the root or an object member of a typed configuration as a private service named after its class, whose env vars are resolved at runtime
- * Accept an instance of the configuration class of an extension in `ContainerConfigurator::extension()`, for example to prepend a typed configuration to another bundle; the values equal to the defaults of the tree are left out
+ * Accept instances of configuration classes and `Partial` objects in `ContainerConfigurator::extension()` and in the extension configs of PHP config files, at any depth and next to arrays, and as items without a key when an extension declares their class; the members of an instance that hold their default value are left out
+ * Add `ConfigClassExtension` to declare a configuration with a class and register its instance as a service
+ * Add the `#[AppConfig]` attribute to declare on a kernel a configuration of the application with a class
 
 8.2
 ---
