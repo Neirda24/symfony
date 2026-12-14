@@ -12,12 +12,14 @@
 namespace Symfony\Component\Config\Definition\Attribute;
 
 /**
- * Describes the configuration node that a member of a configuration class maps to.
+ * Describes the configuration node that a member of a configuration class, or the class itself wherever it is used, maps to.
  */
-#[\Attribute(\Attribute::TARGET_PARAMETER | \Attribute::TARGET_PROPERTY)]
+#[\Attribute(\Attribute::TARGET_PARAMETER | \Attribute::TARGET_PROPERTY | \Attribute::TARGET_CLASS)]
 final class Node
 {
     /**
+     * The hooks are static methods of the class that declares the attribute, given by name, or callables.
+     *
      * @param string|null                                                $name                  The key of the node, the member name in snake case by default
      * @param string|null                                                $singular              The singular name of a list or a map, used by the dumpers and the PHP config shapes
      * @param string|null                                                $keyAttribute          The key of the items of a map that names them; it is kept when the class of the items declares it
@@ -31,6 +33,9 @@ final class Node
      * @param array<string, class-string>|null                           $types                 The classes that a member typed with a union of classes, an interface or an abstract class accepts, by the key that selects them
      * @param string|null                                                $typeKey               The key that names the selected class next to its options, as "type: redis" does; without it, the options are set under the key of the class
      * @param string|array{class-string, string}|null                    $factory               The static method of the class of the member that creates it from a scalar, "__construct" to call its constructor, or another static method
+     * @param string|array{class-string, string}|\Closure|null           $normalize             A hook that rewrites, before the node normalizes them, the values that its parameter accepts
+     * @param string|array{class-string, string}|\Closure|null           $configure             A hook that receives the node definition once it is derived, to complete it
+     * @param string|array{class-string, string}|\Closure|null           $definition            A hook that receives the key of a member and returns its node definition, instead of deriving it from the type
      */
     public function __construct(
         public readonly ?string $name = null,
@@ -52,6 +57,9 @@ final class Node
         public readonly ?array $types = null,
         public readonly ?string $typeKey = null,
         public readonly string|array|null $factory = null,
+        public readonly string|array|\Closure|null $normalize = null,
+        public readonly string|array|\Closure|null $configure = null,
+        public readonly string|array|\Closure|null $definition = null,
     ) {
     }
 }

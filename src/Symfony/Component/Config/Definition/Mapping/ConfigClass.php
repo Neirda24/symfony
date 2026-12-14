@@ -16,6 +16,7 @@ use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\BaseNode;
 use Symfony\Component\Config\Definition\ConfigurableInterface;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
+use Symfony\Component\Config\Definition\Builder\ExprBuilder;
 use Symfony\Component\Config\Definition\Builder\NodeBuilder;
 use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\NumericNodeDefinition;
@@ -23,6 +24,7 @@ use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Type\ArrayShapeType;
+use Symfony\Component\TypeInfo\Type\BackedEnumType;
 use Symfony\Component\TypeInfo\Type\BuiltinType;
 use Symfony\Component\TypeInfo\Type\CollectionType;
 use Symfony\Component\TypeInfo\Type\EnumType;
@@ -152,6 +154,8 @@ final class ConfigClass
 
                 $this->appendMember($node, $class, $member, $defaults, $requirable && $member->key !== $keyFromMap);
             }
+
+            self::applyClassAttribute($node, $class);
         } finally {
             unset($this->classesBeingConfigured[$class]);
         }
@@ -164,6 +168,12 @@ final class ConfigClass
         if (!$hasDefault) {
             $hasDefault = $member->hasDefault;
             $default = $member->default;
+        }
+
+        if (null !== $member->node?->definition) {
+            $this->appendDefinedMember($parent, $class, $member, $hasDefault, $default, $requirable);
+
+            return;
         }
 
         $type = $member->type;
@@ -379,6 +389,153 @@ final class ConfigClass
 
             $node->acceptAndWrap($attribute->acceptAndWrap, $attribute->wrapKey);
         }
+
+        self::applyHooks($node, $attribute, $class, $member->name);
+    }
+
+    /**
+     * Appends the node that the definition hook of a member returns; the member still decides the default and how the value is hydrated.
+     */
+    private function appendDefinedMember(ArrayNodeDefinition $parent, string $class, Member $member, bool $hasDefault, mixed $default, bool $requirable): void
+    {
+        $subject = \sprintf('%s::$%s', $class, $member->name);
+
+        if (null !== $member->node->keyAttribute) {
+            throw new \LogicException(\sprintf('The member "%s" has a definition hook, which must set the key attribute of the node itself.', $subject));
+        }
+
+        [$definition] = self::resolveHook($member->node->definition, $class, $subject);
+        $node = $definition($member->key);
+
+        if (!$node instanceof NodeDefinition || $node !== ($parent->append($node)->getChildNodeDefinitions()[$member->key] ?? null)) {
+            throw new \LogicException(\sprintf('The definition hook of "%s" must return a node definition named "%s", "%s" returned.', $subject, $member->key, get_debug_type($node)));
+        }
+
+        if (null !== $member->node->singular) {
+            $parent->fixXmlConfig($member->node->singular, $member->key);
+        }
+
+        if (!$hasDefault) {
+            if ($requirable) {
+                $node->isRequired();
+            }
+        } elseif ($member->type instanceof ObjectType && !$member->type instanceof EnumType && null === self::getValueFactory($member->type, $member->node)) {
+            // as for a derived node, the children of the node give the defaults of a class
+            $node->addDefaultsIfNotSet();
+        } else {
+            $node->defaultValue((self::describeTypedMember($member, $default) ?? [self::dehydrate($default)])[0]);
+        }
+
+        self::applyNodeAttribute($node, $member, $class);
+    }
+
+    /**
+     * Applies the #[Node] attribute of a class to its node, wherever the class is used, before the attribute of the member holding it.
+     *
+     * @param class-string $class
+     */
+    private static function applyClassAttribute(ArrayNodeDefinition $node, string $class): void
+    {
+        if (!$attribute = ((new \ReflectionClass($class))->getAttributes(Node::class)[0] ?? null)?->newInstance()) {
+            return;
+        }
+
+        foreach (['name', 'singular', 'keyAttribute', 'min', 'max', 'definition', 'values', 'listOf', 'mapOf', 'types', 'typeKey', 'factory'] as $option) {
+            if (null !== $attribute->$option) {
+                throw new \LogicException(\sprintf('The "%s" option of the #[Node] attribute of the class "%s" describes a member: declare it on the members of this type.', $option, $class));
+            }
+        }
+
+        if ($attribute->cannotBeEmpty) {
+            throw new \LogicException(\sprintf('The "cannotBeEmpty" option of the #[Node] attribute of the class "%s" describes a member: declare it on the members of this type.', $class));
+        }
+
+        self::applyNodeAttribute($node, new Member('', '', Type::object($class), false, null, $attribute), $class);
+    }
+
+    /**
+     * @param string $memberName The member the attribute is declared on, empty for a class
+     */
+    private static function applyHooks(NodeDefinition $node, Node $attribute, string $class, string $memberName): void
+    {
+        $subject = '' === $memberName ? $class : \sprintf('%s::$%s', $class, $memberName);
+
+        if (null !== $attribute->normalize) {
+            [$normalizer, $reflection] = self::resolveHook($attribute->normalize, $class, $subject);
+            $parameter = $reflection->getParameters()[0] ?? throw new \LogicException(\sprintf('The normalization hook of "%s" must take the value to normalize as its first parameter.', $subject));
+            $type = $parameter->hasType() ? (self::$typeResolver ??= TypeResolver::create())->resolve($parameter) : Type::mixed();
+
+            // the first expression normalizes the values its parameter accepts, the next ones declare its other types to the dumpers
+            foreach (self::getAcceptedTypes($type) as $i => $acceptedType) {
+                $expr = $node->beforeNormalization();
+
+                if (0 < $i) {
+                    $expr->ifTrue(static fn (): bool => false)->then(static fn (mixed $v): mixed => $v);
+                } elseif (ExprBuilder::TYPE_ANY === $acceptedType) {
+                    $expr->always($normalizer);
+                } else {
+                    $expr->ifTrue(static fn (mixed $v): bool => $type->accepts($v))->then($normalizer);
+                }
+
+                $expr->allowedTypes = $acceptedType;
+            }
+        }
+
+        if (null !== $attribute->configure) {
+            self::resolveHook($attribute->configure, $class, $subject)[0]($node);
+        }
+    }
+
+    /**
+     * @param string|array{class-string, string}|\Closure $hook  A static method of the class, given by name, or a callable
+     * @param class-string                                $class
+     *
+     * @return array{\Closure, \ReflectionFunctionAbstract}
+     */
+    private static function resolveHook(string|array|\Closure $hook, string $class, string $subject): array
+    {
+        if ($hook instanceof \Closure) {
+            return [$hook, new \ReflectionFunction($hook)];
+        }
+
+        try {
+            $method = match (true) {
+                \is_array($hook) => new \ReflectionMethod(...$hook),
+                str_contains($hook, '::') => \ReflectionMethod::createFromMethodName($hook),
+                default => new \ReflectionMethod($class, $hook),
+            };
+        } catch (\ReflectionException|\ArgumentCountError|\TypeError $e) {
+            throw new \LogicException(\sprintf('The hook "%s" of "%s" must be a static method: "%s"', \is_array($hook) ? implode('::', $hook) : $hook, $subject, $e->getMessage()), 0, $e);
+        }
+
+        if (!$method->isStatic()) {
+            throw new \LogicException(\sprintf('The hook "%s::%s()" of "%s" must be static, as it runs before the class has any instance.', $method->class, $method->name, $subject));
+        }
+
+        // a private method can be a hook, so that hooks are not part of the API of the class
+        return [$method->getClosure(), $method];
+    }
+
+    /**
+     * @return non-empty-list<ExprBuilder::TYPE_*>
+     */
+    private static function getAcceptedTypes(Type $type): array
+    {
+        $acceptedTypes = [];
+        foreach ($type instanceof UnionType ? $type->getTypes() : [$type] as $innerType) {
+            $acceptedTypes[] = match (true) {
+                $innerType instanceof BackedEnumType => ExprBuilder::TYPE_BACKED_ENUM,
+                $innerType instanceof CollectionType, $innerType->isIdentifiedBy(TypeIdentifier::ARRAY, TypeIdentifier::ITERABLE) => ExprBuilder::TYPE_ARRAY,
+                $innerType->isIdentifiedBy(TypeIdentifier::STRING) => ExprBuilder::TYPE_STRING,
+                $innerType->isIdentifiedBy(TypeIdentifier::INT) => ExprBuilder::TYPE_INT,
+                $innerType->isIdentifiedBy(TypeIdentifier::BOOL, TypeIdentifier::TRUE, TypeIdentifier::FALSE) => ExprBuilder::TYPE_BOOL,
+                $innerType->isIdentifiedBy(TypeIdentifier::NULL) => ExprBuilder::TYPE_NULL,
+                default => ExprBuilder::TYPE_ANY,
+            };
+        }
+
+        // a hook that accepts any value is declared once, so that it is the expression that normalizes
+        return \in_array(ExprBuilder::TYPE_ANY, $acceptedTypes, true) ? [ExprBuilder::TYPE_ANY] : array_values(array_unique($acceptedTypes));
     }
 
     /**
@@ -443,7 +600,7 @@ final class ConfigClass
             return \is_string($value) && BaseNode::isPlaceholder($value) ? self::createEnvValue($path, $class, $member) : $value;
         }
 
-        if (null !== $member->node?->types && self::isClassType($type)) {
+        if (null !== $member->node?->types && self::isClassType($type) && \is_array($value)) {
             return self::hydrateVariant($value, $path, $member);
         }
 
@@ -451,11 +608,11 @@ final class ConfigClass
             return self::hydrateValueObject($factory[0], $value, $path, $class, $member);
         }
 
-        if ($type instanceof ArrayShapeType) {
+        if ($type instanceof ArrayShapeType && \is_array($value)) {
             return self::hydrateShape($type, $value, $path, $class, $member);
         }
 
-        if ($type instanceof ObjectType) {
+        if ($type instanceof ObjectType && \is_array($value)) {
             // a section that can be enabled or disabled is null when it is disabled
             if ($nullable && false === ($value['enabled'] ?? true)) {
                 return null;
@@ -464,7 +621,7 @@ final class ConfigClass
             return self::hydrateClass($type->getClassName(), $value, $path);
         }
 
-        if ($type instanceof CollectionType) {
+        if ($type instanceof CollectionType && \is_array($value)) {
             $itemType = $type->getCollectionValueType();
             $injectsKey = null !== $keyAttribute && self::declaresKey($itemType instanceof NullableType ? $itemType->getWrappedType() : $itemType, $keyAttribute);
 

@@ -6,6 +6,8 @@ CHANGELOG
 
  * Add `ConfigClass` to derive a configuration tree from the constructor of a class, and to create instances of the class from processed configurations
  * Add the `#[Node]` attribute to describe the node that a member of a configuration class maps to
+ * Allow `#[Node]` on a configuration class, to describe its node wherever the class is used
+ * Add the `normalize`, `configure` and `definition` hooks to `#[Node]`, to normalize, complete or replace the node derived from a class or a member
  * Derive the tree of `Configuration` from the class of the first parameter of the public `loadConfig()` method of its subject, before the subject configures it
  * Map a union of classes, an interface or an abstract class to a node per class with `#[Node(types: [...])]`, selected by its key or by a `typeKey` next to its options
  * Map value objects to scalar nodes: `DateTimeInterface`, `DateTimeZone`, `DateInterval`, classes with a static `fromString()` method, and any class with `#[Node(factory: ...)]`
