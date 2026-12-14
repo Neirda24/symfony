@@ -12,6 +12,7 @@
 namespace Symfony\Component\Webhook\DependencyInjection\Config;
 
 use Symfony\Component\Config\Definition\Attribute\Node;
+use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Webhook\Server\SignatureFormat;
 
 /**
@@ -19,6 +20,7 @@ use Symfony\Component\Webhook\Server\SignatureFormat;
  *
  * @internal
  */
+#[Node(configure: 'configureNode')]
 final class WebhookConfig
 {
     /**
@@ -44,5 +46,10 @@ final class WebhookConfig
         #[Node(keyAttribute: 'type')]
         public readonly array $routing = [],
     ) {
+    }
+
+    private static function configureNode(ArrayNodeDefinition $node): void
+    {
+        $node->canBeDisabled();
     }
 }

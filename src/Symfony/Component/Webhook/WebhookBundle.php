@@ -11,7 +11,6 @@
 
 namespace Symfony\Component\Webhook;
 
-use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\RequiredBundle;
@@ -41,12 +40,6 @@ class WebhookBundle extends AbstractBundle
     public function build(ContainerBuilder $container): void
     {
         $container->addCompilerPass(new RemoveMissingDependenciesPass());
-    }
-
-    public function configure(DefinitionConfigurator $definition): void
-    {
-        // the root of a tree is no member of a class, so its section is made disableable here
-        $definition->rootNode()->canBeDisabled();
     }
 
     public function loadConfig(WebhookConfig $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
