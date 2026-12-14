@@ -7,6 +7,7 @@ CHANGELOG
  * Suggest matching services when a service subscriber requests a type without an alias
  * Add `TypedConfigExtensionInterface`: an `AbstractBundle` or an `AbstractExtension` that implements it receives its configuration in its public `loadConfig()` method, as an instance of the class of its first parameter, followed by the `ContainerConfigurator` and the `ContainerBuilder` in the order its other parameters ask for them
  * Add the `#[AsConfigService]` attribute to register the root or an object member of a typed configuration as a private service named after its class, whose env vars are resolved at runtime
+ * Accept an instance of the configuration class of an extension in `ContainerConfigurator::extension()`, for example to prepend a typed configuration to another bundle; the values equal to the defaults of the tree are left out
 
 8.2
 ---

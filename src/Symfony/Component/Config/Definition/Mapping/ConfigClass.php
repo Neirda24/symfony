@@ -12,6 +12,7 @@
 namespace Symfony\Component\Config\Definition\Mapping;
 
 use PHPStan\PhpDocParser\Parser\PhpDocParser;
+use Symfony\Component\Config\Definition\ArrayNode;
 use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\BaseNode;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
@@ -21,6 +22,7 @@ use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\NumericNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\PrototypedArrayNode;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Type\ArrayShapeType;
@@ -148,6 +150,20 @@ final class ConfigClass
     public function map(array $config, \Closure $instantiate, string $path = ''): object
     {
         return self::hydrateClass($this->class, $config, $path, $instantiate);
+    }
+
+    /**
+     * Turns an instance into the configuration it stands for, without the values that the tree would default to, so that it can be merged with others.
+     *
+     * @param T $config
+     */
+    public function toArray(object $config): array
+    {
+        if (!$config instanceof $this->class) {
+            throw new \InvalidArgumentException(\sprintf('Expected an instance of "%s", got "%s".', $this->class, get_debug_type($config)));
+        }
+
+        return self::withoutDefaults($this->createTreeBuilder('root')->buildTree(), self::dehydrate($config));
     }
 
     /**
@@ -720,6 +736,28 @@ final class ConfigClass
         }
 
         return $array;
+    }
+
+    private static function withoutDefaults(ArrayNode $node, array $values): array
+    {
+        $children = $node->getChildren();
+
+        foreach ($values as $key => $value) {
+            if (!$child = $children[$key] ?? null) {
+                continue;
+            }
+
+            if ($child instanceof ArrayNode && !$child instanceof PrototypedArrayNode && \is_array($value)) {
+                // a section left with no value is dropped, unless it must be set
+                if (!($values[$key] = self::withoutDefaults($child, $value)) && $child->hasDefaultValue()) {
+                    unset($values[$key]);
+                }
+            } elseif ($child->hasDefaultValue() && $child->getDefaultValue() === $value) {
+                unset($values[$key]);
+            }
+        }
+
+        return $values;
     }
 
     /**

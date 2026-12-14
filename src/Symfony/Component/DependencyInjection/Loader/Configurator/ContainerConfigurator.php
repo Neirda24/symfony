@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\Config\Loader\ParamConfigurator;
 use Symfony\Component\DependencyInjection\Argument\AbstractArgument;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
@@ -47,8 +48,15 @@ class ContainerConfigurator extends AbstractConfigurator
         $this->instanceof = &$instanceof;
     }
 
+    /**
+     * @param mixed $config The configuration, or an instance of the configuration class of the extension that stands for its values apart from the defaults
+     */
     final public function extension(string $namespace, mixed $config, bool $prepend = false): void
     {
+        if (\is_object($config) && !$config instanceof ParamConfigurator && !$config instanceof \UnitEnum && !$config instanceof \Closure) {
+            $config = (new ConfigClass($config::class))->toArray($config);
+        }
+
         $config = static::processValue($config) ?? [];
 
         if ($prepend) {

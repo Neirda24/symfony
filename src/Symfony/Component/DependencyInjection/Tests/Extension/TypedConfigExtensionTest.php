@@ -13,11 +13,13 @@ namespace Symfony\Component\DependencyInjection\Tests\Extension;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
 use Symfony\Component\DependencyInjection\Extension\AbstractExtension;
 use Symfony\Component\DependencyInjection\Extension\ConfigServices;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TransportConfig;
@@ -160,6 +162,31 @@ class TypedConfigExtensionTest extends TestCase
         self::assertSame(Protocol::Http, $config->protocol);
         self::assertSame(7, $config->retry->max);
         self::assertSame([502, 504], $config->retry->codes);
+    }
+
+    public function testAnotherExtensionPrependsAConfigObject()
+    {
+        $api = $this->createApiExtension();
+        $other = new class extends AbstractExtension {
+            public function prependExtension(ContainerConfigurator $configurator, ContainerBuilder $container): void
+            {
+                $configurator->extension('api', new ApiConfig(url: 'https://prepended.example.com', retry: new RetryConfig()), true);
+            }
+
+            public function getAlias(): string
+            {
+                return 'other';
+            }
+        };
+
+        $container = $this->createContainerBuilder();
+        $container->registerExtension($api);
+        $container->registerExtension($other);
+        $container->loadFromExtension('api', ['port' => 8443]);
+        (new MergeExtensionConfigurationPass())->process($container);
+
+        self::assertSame([['url' => 'https://prepended.example.com', 'retry' => ['enabled' => true]], ['port' => 8443]], $container->getExtensionConfig('api'));
+        self::assertEquals(new ApiConfig(url: 'https://prepended.example.com', port: 8443, retry: new RetryConfig()), $api->config);
     }
 
     private function getFromDumpedContainer(ContainerBuilder $container, string $id, array $env): object
