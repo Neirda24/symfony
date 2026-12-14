@@ -25,6 +25,12 @@ final class Node
      * @param array{package: string, version: string, message?: string}|null $deprecated
      * @param list<'int'|'string'|'bool'|'null'|'backed-enum'|'array'>   $acceptAndWrap         The other types that a list, a map or a class accepts, see ArrayNodeDefinition::acceptAndWrap()
      * @param string|null                                                $wrapKey               The key to wrap the values of these types into
+     * @param list<mixed>|null                                           $values                The values that the member accepts, like literal types in its PHPDoc
+     * @param string|null                                                $listOf                The type of the items of a list, as a class, an enum or "string", "int", "float", "bool", "scalar" or "mixed"; the PHPDoc of the member is not read then
+     * @param string|null                                                $mapOf                 The type of the items of a map with string keys, like $listOf
+     * @param array<string, class-string>|null                           $types                 The classes that a member typed with a union of classes, an interface or an abstract class accepts, by the key that selects them
+     * @param string|null                                                $typeKey               The key that names the selected class next to its options, as "type: redis" does; without it, the options are set under the key of the class
+     * @param string|array{class-string, string}|null                    $factory               The static method of the class of the member that creates it from a scalar, "__construct" to call its constructor, or another static method
      */
     public function __construct(
         public readonly ?string $name = null,
@@ -40,6 +46,12 @@ final class Node
         public readonly ?array $deprecated = null,
         public readonly array $acceptAndWrap = [],
         public readonly ?string $wrapKey = null,
+        public readonly ?array $values = null,
+        public readonly ?string $listOf = null,
+        public readonly ?string $mapOf = null,
+        public readonly ?array $types = null,
+        public readonly ?string $typeKey = null,
+        public readonly string|array|null $factory = null,
     ) {
     }
 }

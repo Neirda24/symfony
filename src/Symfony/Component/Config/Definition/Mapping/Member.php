@@ -28,6 +28,7 @@ final class Member
         public readonly bool $hasDefault,
         public readonly mixed $default,
         public readonly ?Node $node,
+        public readonly ?Refinement $refinement = null,
     ) {
     }
 }

@@ -82,6 +82,19 @@ final class ArrayShapeGenerator
 
         $arrayShape = $arrayShape.str_repeat('    ', $nestingLevel - 1).'}';
 
+        // the options of a type can be set next to the key that names the type too
+        foreach (null !== ($typeKey = $node->getAttribute('type_key')) ? $node->getAttribute('types', []) : [] as $type) {
+            if (($variant = $children[$type] ?? null) instanceof ArrayNode) {
+                $arrayShape .= \sprintf("|array{\n%s%s: %s,\n%s%s}",
+                    str_repeat('    ', $nestingLevel),
+                    $typeKey,
+                    json_encode($type),
+                    self::generateArrayShapeChildren($variant, $variant->getChildren(), $nestingLevel, $resolveAlias),
+                    str_repeat('    ', $nestingLevel - 1),
+                );
+            }
+        }
+
         foreach ($elementsAtParentLevel as $child) {
             $element = $child->getPrototype();
 

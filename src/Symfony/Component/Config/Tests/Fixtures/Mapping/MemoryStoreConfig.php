@@ -11,10 +11,10 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
-final class DateConfig
+final class MemoryStoreConfig implements StoreConfig
 {
     public function __construct(
-        public readonly \DateTimeImmutable $since,
+        public readonly int $limit = 100,
     ) {
     }
 }
