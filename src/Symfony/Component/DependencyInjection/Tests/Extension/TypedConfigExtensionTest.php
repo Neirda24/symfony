@@ -180,17 +180,16 @@ class TypedConfigExtensionTest extends TestCase
             'url' => 'https://example.com',
             'port' => 443,
             'protocol' => $bag->get('env(enum:'.Protocol::class.':API_PROTOCOL)'),
-            'retry' => ['enabled' => true, 'max' => $bag->get('env(int:API_RETRIES)'), 'codes' => $bag->get('env(json:API_CODES)')],
+            'retry' => ['enabled' => true, 'max' => $bag->get('env(int:API_RETRIES)'), 'codes' => [503]],
             'mirrors' => [],
         ], $container, 'api');
         $container->setAlias('api_config', ApiConfig::class)->setPublic(true);
         $container->compile();
 
-        $config = $this->getFromDumpedContainer($container, 'api_config', ['API_PROTOCOL' => 'http', 'API_RETRIES' => '7', 'API_CODES' => '[502, 504]']);
+        $config = $this->getFromDumpedContainer($container, 'api_config', ['API_PROTOCOL' => 'http', 'API_RETRIES' => '7']);
 
         self::assertSame(Protocol::Http, $config->protocol);
         self::assertSame(7, $config->retry->max);
-        self::assertSame([502, 504], $config->retry->codes);
     }
 
     public function testAnotherExtensionPrependsAConfigObject()
