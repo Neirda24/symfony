@@ -54,13 +54,15 @@ trait ExtensionTrait
     }
 
     /**
-     * Calls the loadConfig() method of the subject, if it declares one, with the configuration as an instance of the class of its first parameter.
+     * Calls the loadConfig() method of a TypedConfigExtensionInterface subject with the configuration as an instance of the class of its first parameter.
      */
-    private function executeConfigLoader(ConfigurableExtensionInterface $subject, array $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
+    private function executeConfigLoader(object $subject, array $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
     {
         if (!$configClass = ConfigClass::ofSubject($subject)) {
             return;
         }
+
+        ConfigServices::register($configClass, $config, $container, $this->getAlias());
 
         $arguments = [$configClass->hydrate($config, $this->getAlias())];
         foreach (\array_slice((new \ReflectionMethod($subject, 'loadConfig'))->getParameters(), 1) as $parameter) {

@@ -14,6 +14,7 @@ namespace Symfony\Component\DependencyInjection\Tests\Kernel;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
+use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\BundleExtension;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -127,7 +128,7 @@ class LoadExtensionBundle extends AbstractBundle
     }
 }
 
-class LoadConfigBundle extends AbstractBundle
+class LoadConfigBundle extends AbstractBundle implements TypedConfigExtensionInterface
 {
     public ?TransportConfig $config = null;
 

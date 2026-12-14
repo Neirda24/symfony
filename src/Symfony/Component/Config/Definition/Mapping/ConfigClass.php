@@ -14,7 +14,6 @@ namespace Symfony\Component\Config\Definition\Mapping;
 use PHPStan\PhpDocParser\Parser\PhpDocParser;
 use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\BaseNode;
-use Symfony\Component\Config\Definition\ConfigurableInterface;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\ExprBuilder;
 use Symfony\Component\Config\Definition\Builder\NodeBuilder;
@@ -22,6 +21,7 @@ use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\NumericNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Type\ArrayShapeType;
 use Symfony\Component\TypeInfo\Type\BackedEnumType;
@@ -65,20 +65,27 @@ final class ConfigClass
     }
 
     /**
-     * Returns the configuration class that the public loadConfig() method of the subject receives first, if it declares one.
+     * Returns the class that the public loadConfig() method of a subject implementing TypedConfigExtensionInterface receives first.
      *
      * @return self<object>|null
      */
-    public static function ofSubject(ConfigurableInterface $subject): ?self
+    public static function ofSubject(object $subject): ?self
     {
-        if (!method_exists($subject, 'loadConfig') || !($method = new \ReflectionMethod($subject, 'loadConfig'))->isPublic() || $method->isStatic()) {
+        if (!$subject instanceof TypedConfigExtensionInterface) {
             return null;
+        }
+
+        if (!method_exists($subject, 'loadConfig') || !($method = new \ReflectionMethod($subject, 'loadConfig'))->isPublic() || $method->isStatic()) {
+            throw new \LogicException(\sprintf('The "%s" class implements "%s", so it must declare a public non-static "loadConfig()" method.', $subject::class, TypedConfigExtensionInterface::class));
         }
 
         $type = ($method->getParameters()[0] ?? null)?->getType();
 
-        // a loadConfig() method that receives no class predates this convention and is left alone
-        return $type instanceof \ReflectionNamedType && !$type->isBuiltin() ? new self($type->getName()) : null;
+        if (!$type instanceof \ReflectionNamedType || $type->isBuiltin()) {
+            throw new \LogicException(\sprintf('The first parameter of "%s::loadConfig()" must be typed with the configuration class.', $subject::class));
+        }
+
+        return new self($type->getName());
     }
 
     /**
@@ -131,6 +138,16 @@ final class ConfigClass
     public function hydrate(array $config, string $path = ''): object
     {
         return self::hydrateClass($this->class, $config, $path);
+    }
+
+    /**
+     * Walks a processed configuration as hydrate() does, but lets env placeholders through and creates each object with $instantiate.
+     *
+     * @param \Closure(class-string, array<string, mixed>, bool): object $instantiate Receives the class, the values by member name, and whether they are constructor arguments
+     */
+    public function map(array $config, \Closure $instantiate, string $path = ''): object
+    {
+        return self::hydrateClass($this->class, $config, $path, $instantiate);
     }
 
     /**
@@ -541,7 +558,7 @@ final class ConfigClass
     /**
      * @param class-string $class
      */
-    private static function hydrateClass(string $class, array $config, string $path): object
+    private static function hydrateClass(string $class, array $config, string $path, ?\Closure $instantiate = null): object
     {
         $values = [];
 
@@ -559,7 +576,11 @@ final class ConfigClass
                 throw $e;
             }
 
-            $values[$member->name] = self::hydrateValue($member->type, $config[$member->key], $memberPath, $class, $member, $member->node?->keyAttribute);
+            $values[$member->name] = self::hydrateValue($member->type, $config[$member->key], $memberPath, $class, $member, $member->node?->keyAttribute, $instantiate);
+        }
+
+        if ($instantiate) {
+            return $instantiate($class, $values, null !== (new \ReflectionClass($class))->getConstructor());
         }
 
         if ($envValues = array_filter($values, static fn (mixed $value) => $value instanceof EnvValue)) {
@@ -585,10 +606,15 @@ final class ConfigClass
         }
     }
 
-    private static function hydrateValue(Type $type, mixed $value, string $path, string $class, Member $member, ?string $keyAttribute = null): mixed
+    private static function hydrateValue(Type $type, mixed $value, string $path, string $class, Member $member, ?string $keyAttribute = null, ?\Closure $instantiate = null): mixed
     {
         if (null === $value && $type->isNullable()) {
             return null;
+        }
+
+        if ($instantiate && \is_string($value) && BaseNode::isPlaceholder($value)) {
+            // the env var is resolved by the instantiated code, with the type of its processor
+            return $value;
         }
 
         $nullable = $type instanceof NullableType;
@@ -601,7 +627,7 @@ final class ConfigClass
         }
 
         if (null !== $member->node?->types && self::isClassType($type) && \is_array($value)) {
-            return self::hydrateVariant($value, $path, $member);
+            return self::hydrateVariant($value, $path, $member, $instantiate);
         }
 
         if (null !== $factory = self::getValueFactory($type, $member->node)) {
@@ -609,7 +635,7 @@ final class ConfigClass
         }
 
         if ($type instanceof ArrayShapeType && \is_array($value)) {
-            return self::hydrateShape($type, $value, $path, $class, $member);
+            return self::hydrateShape($type, $value, $path, $class, $member, $instantiate);
         }
 
         if ($type instanceof ObjectType && \is_array($value)) {
@@ -618,7 +644,7 @@ final class ConfigClass
                 return null;
             }
 
-            return self::hydrateClass($type->getClassName(), $value, $path);
+            return self::hydrateClass($type->getClassName(), $value, $path, $instantiate);
         }
 
         if ($type instanceof CollectionType && \is_array($value)) {
@@ -630,7 +656,7 @@ final class ConfigClass
                     $item[$keyAttribute] ??= $key;
                 }
 
-                $value[$key] = self::hydrateValue($itemType, $item, $path.'.'.$key, $class, $member);
+                $value[$key] = self::hydrateValue($itemType, $item, $path.'.'.$key, $class, $member, instantiate: $instantiate);
 
                 // a collection holding an env var is known at runtime only, as a whole
                 if ($value[$key] instanceof EnvValue) {
@@ -961,7 +987,7 @@ final class ConfigClass
         return $value;
     }
 
-    private static function hydrateVariant(mixed $value, string $path, Member $member): mixed
+    private static function hydrateVariant(mixed $value, string $path, Member $member, ?\Closure $instantiate = null): mixed
     {
         $types = $member->node->types;
         $name = (null !== $member->node->typeKey ? $value[$member->node->typeKey] ?? null : null) ?? array_key_first(array_intersect_key($value, $types));
@@ -970,7 +996,7 @@ final class ConfigClass
             return $member->hasDefault ? $member->default : null;
         }
 
-        return self::hydrateClass($types[$name], $value[$name] ?? [], $path.'.'.$name);
+        return self::hydrateClass($types[$name], $value[$name] ?? [], $path.'.'.$name, $instantiate);
     }
 
     /**
@@ -991,11 +1017,11 @@ final class ConfigClass
         }
     }
 
-    private static function hydrateShape(ArrayShapeType $type, mixed $value, string $path, string $class, Member $member): mixed
+    private static function hydrateShape(ArrayShapeType $type, mixed $value, string $path, string $class, Member $member, ?\Closure $instantiate = null): mixed
     {
         foreach ($type->getShape() as $key => ['type' => $itemType]) {
             if (\array_key_exists($key, $value)) {
-                $value[$key] = self::hydrateValue($itemType, $value[$key], $path.'.'.$key, $class, new Member($member->name.'['.$key.']', (string) $key, $itemType, false, null, null));
+                $value[$key] = self::hydrateValue($itemType, $value[$key], $path.'.'.$key, $class, new Member($member->name.'['.$key.']', (string) $key, $itemType, false, null, null), instantiate: $instantiate);
 
                 if ($value[$key] instanceof EnvValue) {
                     return $value[$key];

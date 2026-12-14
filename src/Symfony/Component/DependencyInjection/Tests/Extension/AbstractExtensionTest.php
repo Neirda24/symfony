@@ -20,6 +20,7 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\AbstractExtension;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
+use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TransportConfig;
@@ -149,7 +150,7 @@ class AbstractExtensionTest extends TestCase
 
     public function testLoadConfigReceivesTheConfigurationObject()
     {
-        $extension = new class extends AbstractExtension {
+        $extension = new class extends AbstractExtension implements TypedConfigExtensionInterface {
             public ?TransportConfig $config = null;
 
             public function configure(DefinitionConfigurator $definition): void
@@ -188,7 +189,7 @@ class AbstractExtensionTest extends TestCase
 
     public function testConfigurationTreeIsDerivedFromTheClassOfLoadConfig()
     {
-        $extension = new class extends AbstractExtension {
+        $extension = new class extends AbstractExtension implements TypedConfigExtensionInterface {
             public function loadConfig(TransportConfig $config): void
             {
             }

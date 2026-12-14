@@ -1,0 +1,79 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\Component\DependencyInjection\Extension;
+
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
+use Symfony\Component\DependencyInjection\Exception\LogicException;
+use Symfony\Component\DependencyInjection\Reference;
+
+/**
+ * Registers the objects of a typed configuration whose class has the #[AsConfigService] attribute, with their env vars resolved at runtime.
+ *
+ * @internal
+ */
+final class ConfigServices
+{
+    /**
+     * @param string $path The path of the processed configuration, for error messages
+     */
+    public static function register(ConfigClass $configClass, array $config, ContainerBuilder $container, string $path): void
+    {
+        $registered = [];
+        $register = static function (Definition $definition) use (&$register, &$registered, $container): Definition|Reference {
+            // the items of lists and maps are skipped: a class is a service only where a single instance of it can be
+            foreach ($definition->getArguments() as $key => $value) {
+                if ($value instanceof Definition) {
+                    $definition->setArgument($key, $register($value));
+                }
+            }
+
+            foreach ($definition->getProperties() as $key => $value) {
+                if ($value instanceof Definition) {
+                    $definition->setProperty($key, $register($value));
+                }
+            }
+
+            if (!(new \ReflectionClass($class = $definition->getClass()))->getAttributes(AsConfigService::class)) {
+                return $definition;
+            }
+
+            if (isset($registered[$class])) {
+                throw new LogicException(\sprintf('The configuration class "%s" cannot be registered as a service, as several members hold an instance of it.', $class));
+            }
+
+            $registered[$class] = true;
+            $container->setDefinition($class, $definition);
+
+            return new Reference($class);
+        };
+
+        $register($configClass->map($config, self::createDefinition(...), $path));
+    }
+
+    /**
+     * @param class-string         $class
+     * @param array<string, mixed> $values
+     */
+    private static function createDefinition(string $class, array $values, bool $constructor): Definition
+    {
+        $definition = new Definition($class);
+
+        foreach ($values as $name => $value) {
+            $constructor ? $definition->setArgument('$'.$name, $value) : $definition->setProperty($name, $value);
+        }
+
+        return $definition;
+    }
+}

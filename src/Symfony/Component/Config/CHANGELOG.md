@@ -8,7 +8,7 @@ CHANGELOG
  * Add the `#[Node]` attribute to describe the node that a member of a configuration class maps to
  * Allow `#[Node]` on a configuration class, to describe its node wherever the class is used
  * Add the `normalize`, `configure` and `definition` hooks to `#[Node]`, to normalize, complete or replace the node derived from a class or a member
- * Derive the tree of `Configuration` from the class of the first parameter of the public `loadConfig()` method of its subject, before the subject configures it
+ * Derive the tree of `Configuration` from the class of the first parameter of the public `loadConfig()` method of a subject that implements `TypedConfigExtensionInterface`, before the subject configures it
  * Map a union of classes, an interface or an abstract class to a node per class with `#[Node(types: [...])]`, selected by its key or by a `typeKey` next to its options
  * Map value objects to scalar nodes: `DateTimeInterface`, `DateTimeZone`, `DateInterval`, classes with a static `fromString()` method, and any class with `#[Node(factory: ...)]`
  * Read the constraints of PHPDoc types that TypeInfo does not keep: `non-empty-string`, `positive-int`, `int<min, max>`, literal types, `value-of<Enum>`, `class-string<T>`, `non-empty-list<T>`
@@ -16,6 +16,7 @@ CHANGELOG
  * Add the `listOf`, `mapOf` and `values` options to `#[Node]`, to declare items and allowed values without the PHPDoc parser
  * Leave the members whose env var their type cannot hold uninitialized, throwing once they are read, instead of rejecting the configuration
  * Add a union of shapes per type to the shapes generated for a section with a `typeKey`
+ * Add `ConfigClass::map()` to describe the instances of a configuration class, such as service definitions, instead of creating them
 
 8.2
 ---

@@ -12,6 +12,7 @@
 namespace Symfony\Component\Webhook;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\RequiredBundle;
 use Symfony\Component\DependencyInjection\Kernel\ServicesBundle;
@@ -30,7 +31,7 @@ use Symfony\Component\Webhook\DependencyInjection\RemoveMissingDependenciesPass;
 #[RequiredBundle(ServicesBundle::class)]
 #[RequiredBundle(MessengerBundle::class, ignoreOnInvalid: true)]
 #[RequiredBundle(RemoteEventBundle::class, ignoreOnInvalid: true)]
-class WebhookBundle extends AbstractBundle
+class WebhookBundle extends AbstractBundle implements TypedConfigExtensionInterface
 {
     public function getPath(): string
     {
