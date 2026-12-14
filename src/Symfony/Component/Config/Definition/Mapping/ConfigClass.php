@@ -23,7 +23,9 @@ use Symfony\Component\Config\Definition\Builder\NumericNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\PrototypedArrayNode;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Type\ArrayShapeType;
 use Symfony\Component\TypeInfo\Type\BackedEnumType;
@@ -67,7 +69,7 @@ final class ConfigClass
     }
 
     /**
-     * Returns the class that the public loadConfig() method of a subject implementing TypedConfigExtensionInterface receives first.
+     * Returns the class that the public loadConfig() method of a subject implementing TypedConfigExtensionInterface receives first, if it receives a configuration.
      *
      * @return self<object>|null
      */
@@ -81,13 +83,18 @@ final class ConfigClass
             throw new \LogicException(\sprintf('The "%s" class implements "%s", so it must declare a public non-static "loadConfig()" method.', $subject::class, TypedConfigExtensionInterface::class));
         }
 
-        $type = ($method->getParameters()[0] ?? null)?->getType();
+        if (!$parameter = $method->getParameters()[0] ?? null) {
+            return null;
+        }
+
+        $type = $parameter->getType();
 
         if (!$type instanceof \ReflectionNamedType || $type->isBuiltin()) {
             throw new \LogicException(\sprintf('The first parameter of "%s::loadConfig()" must be typed with the configuration class.', $subject::class));
         }
 
-        return new self($type->getName());
+        // a bundle without configuration asks only for the objects that load services
+        return \in_array($type->getName(), [ContainerConfigurator::class, ContainerBuilder::class], true) ? null : new self($type->getName());
     }
 
     /**

@@ -54,18 +54,28 @@ trait ExtensionTrait
     }
 
     /**
-     * Calls the loadConfig() method of a TypedConfigExtensionInterface subject with the configuration as an instance of the class of its first parameter.
+     * Calls the loadConfig() method of a TypedConfigExtensionInterface subject, with the configuration as an instance of the class of its first parameter if it asks for one.
      */
     private function executeConfigLoader(object $subject, array $config, ContainerConfigurator $configurator, ContainerBuilder $container): void
     {
-        if (!$configClass = ConfigClass::ofSubject($subject)) {
+        if (!$subject instanceof TypedConfigExtensionInterface) {
+            if (method_exists($subject, 'loadConfig')) {
+                trigger_deprecation('symfony/dependency-injection', '8.3', 'The "%s::loadConfig()" method will be called with the configuration of the "%s" extension in 9.0. Implement "%s" to opt in now, or rename the method.', $subject::class, $this->getAlias(), TypedConfigExtensionInterface::class);
+            }
+
             return;
         }
 
-        ConfigServices::register($configClass, $config, $container, $this->getAlias());
+        $parameters = (new \ReflectionMethod($subject, 'loadConfig'))->getParameters();
+        $arguments = [];
 
-        $arguments = [$configClass->hydrate($config, $this->getAlias())];
-        foreach (\array_slice((new \ReflectionMethod($subject, 'loadConfig'))->getParameters(), 1) as $parameter) {
+        if ($configClass = ConfigClass::ofSubject($subject)) {
+            ConfigServices::register($configClass, $config, $container, $this->getAlias());
+            $arguments[] = $configClass->hydrate($config, $this->getAlias());
+            array_shift($parameters);
+        }
+
+        foreach ($parameters as $parameter) {
             $arguments[] = match ((string) $parameter->getType()) {
                 ContainerConfigurator::class => $configurator,
                 ContainerBuilder::class => $container,

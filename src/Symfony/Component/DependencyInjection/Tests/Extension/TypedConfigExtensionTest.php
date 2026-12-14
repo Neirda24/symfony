@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Extension;
 
+use PHPUnit\Framework\Attributes\IgnoreDeprecations;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass;
@@ -30,6 +31,7 @@ use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\RetryConfig
 
 class TypedConfigExtensionTest extends TestCase
 {
+    #[IgnoreDeprecations]
     public function testLoadConfigIsIgnoredWithoutTheInterface()
     {
         $extension = new class extends AbstractExtension {
@@ -48,10 +50,37 @@ class TypedConfigExtensionTest extends TestCase
 
         $container = $this->createContainerBuilder();
         $tree = $extension->getConfiguration([], $container)->getConfigTreeBuilder()->buildTree();
+
+        $this->expectUserDeprecationMessage(\sprintf('Since symfony/dependency-injection 8.3: The "%s::loadConfig()" method will be called with the configuration of the "transport" extension in 9.0. Implement "%s" to opt in now, or rename the method.', $extension::class, TypedConfigExtensionInterface::class));
+
         $extension->load([], $container);
 
         self::assertSame([], $tree->getChildren());
         self::assertFalse($extension->called);
+    }
+
+    public function testLoadConfigWithoutConfiguration()
+    {
+        $extension = new class extends AbstractExtension implements TypedConfigExtensionInterface {
+            public function loadConfig(ContainerConfigurator $container, ContainerBuilder $builder): void
+            {
+                $container->services()->set('transport', \stdClass::class);
+                $builder->setParameter('transport.loaded', true);
+            }
+
+            public function getAlias(): string
+            {
+                return 'transport';
+            }
+        };
+
+        $container = $this->createContainerBuilder();
+        $tree = $extension->getConfiguration([], $container)->getConfigTreeBuilder()->buildTree();
+        $extension->load([], $container);
+
+        self::assertSame([], $tree->getChildren());
+        self::assertTrue($container->hasDefinition('transport'));
+        self::assertTrue($container->getParameter('transport.loaded'));
     }
 
     public function testInterfaceRequiresLoadConfig()
