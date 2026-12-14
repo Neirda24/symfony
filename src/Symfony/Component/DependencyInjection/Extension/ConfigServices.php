@@ -26,12 +26,13 @@ use Symfony\Component\DependencyInjection\Reference;
 final class ConfigServices
 {
     /**
-     * @param string $path The path of the processed configuration, for error messages
+     * @param string $path         The path of the processed configuration, for error messages
+     * @param bool   $registerRoot Whether the root object is a service even when its class has no #[AsConfigService] attribute
      */
-    public static function register(ConfigClass $configClass, array $config, ContainerBuilder $container, string $path): void
+    public static function register(ConfigClass $configClass, array $config, ContainerBuilder $container, string $path, bool $registerRoot = false): void
     {
         $registered = [];
-        $register = static function (Definition $definition) use (&$register, &$registered, $container): Definition|Reference {
+        $register = static function (Definition $definition, bool $isService = false) use (&$register, &$registered, $container): Definition|Reference {
             // the items of lists and maps are skipped: a class is a service only where a single instance of it can be
             foreach ($definition->getArguments() as $key => $value) {
                 if ($value instanceof Definition) {
@@ -45,9 +46,11 @@ final class ConfigServices
                 }
             }
 
-            if (!(new \ReflectionClass($class = $definition->getClass()))->getAttributes(AsConfigService::class)) {
+            if (!$isService && !(new \ReflectionClass($definition->getClass()))->getAttributes(AsConfigService::class)) {
                 return $definition;
             }
+
+            $class = $definition->getClass();
 
             if (isset($registered[$class])) {
                 throw new LogicException(\sprintf('The configuration class "%s" cannot be registered as a service, as several members hold an instance of it.', $class));
@@ -59,7 +62,7 @@ final class ConfigServices
             return new Reference($class);
         };
 
-        $register($configClass->map($config, self::createDefinition(...), $path));
+        $register($configClass->map($config, self::createDefinition(...), $path), $registerRoot);
     }
 
     /**

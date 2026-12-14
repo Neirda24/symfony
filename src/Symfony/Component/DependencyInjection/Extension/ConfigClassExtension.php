@@ -15,7 +15,6 @@ use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Symfony\Component\DependencyInjection\Definition;
 
 /**
  * Declares a configuration with a class, and registers the instance that holds the processed configuration as a service.
@@ -57,16 +56,15 @@ final class ConfigClassExtension extends Extension implements ConfigurationInter
     public function load(array $configs, ContainerBuilder $container): void
     {
         $config = $this->processConfiguration($this, $configs);
+        $configClass = new ConfigClass($this->class);
         $container->resolveEnvPlaceholders($config, null, $usedEnvs);
 
         if (!$usedEnvs) {
             // a configuration without env vars is known in full, so the class checks it while the container is compiled
-            (new ConfigClass($this->class))->hydrate($config, $this->alias);
+            $configClass->hydrate($config, $this->alias);
         }
 
-        // the instance is created at runtime, when the env vars have their values and their types
-        $container->register($this->class, $this->class)
-            ->setFactory([new Definition(ConfigClass::class, [$this->class]), 'hydrate'])
-            ->setArguments([$config, $this->alias]);
+        // the definitions create the instance at runtime, when the env vars have their values and their types
+        ConfigServices::register($configClass, $config, $container, $this->alias, true);
     }
 }

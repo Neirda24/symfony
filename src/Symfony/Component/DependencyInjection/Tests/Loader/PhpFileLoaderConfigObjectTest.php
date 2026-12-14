@@ -16,6 +16,7 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Mapping\ConfigClassDumper;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Extension\ConfigClassExtension;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
@@ -53,6 +54,20 @@ class PhpFileLoaderConfigObjectTest extends TestCase
         $this->assertSame('help@example.com', $settings->supportEmail);
         $this->assertSame(75, $settings->itemsPerPage);
         $this->assertEquals(['sales' => new MailboxConfig('sales@example.com', 500)], $settings->mailboxes);
+    }
+
+    public function testTheServiceIsDefinedFromTheMembersOfTheClass()
+    {
+        $container = new ContainerBuilder();
+        (new ConfigClassExtension('app', SettingsConfig::class))->load([['support_email' => 'help@example.com', 'mailboxes' => ['sales' => ['address' => 'sales@example.com']]]], $container);
+
+        $definition = $container->getDefinition(SettingsConfig::class);
+
+        // the container creates the instance without the configuration class, as a service of the application
+        $this->assertNull($definition->getFactory());
+        $this->assertFalse($definition->isPublic());
+        $this->assertSame('help@example.com', $definition->getArgument('$supportEmail'));
+        $this->assertEquals(['sales' => (new Definition(MailboxConfig::class))->setArguments(['$address' => 'sales@example.com', '$quota' => 100])], $definition->getArgument('$mailboxes'));
     }
 
     public function testAnObjectInAnEnvironmentReplacesOnlyWhatItStates()
