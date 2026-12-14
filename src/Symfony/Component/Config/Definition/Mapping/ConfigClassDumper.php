@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\Config\Definition\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Loader\ParamConfigurator;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\TypeInfo\Type\BackedEnumType;
@@ -95,25 +96,69 @@ final class ConfigClassDumper
         $code = method_exists($class, 'with') ? \sprintf("\\%s::with(\n", $class) : \sprintf("\\%s::of(\\%s::class,\n", Partial::class, $class);
 
         foreach ($config as $key => $value) {
-            $type = $members[$key]->type instanceof NullableType ? $members[$key]->type->getWrappedType() : $members[$key]->type;
-            $itemClass = $type instanceof CollectionType ? self::getConfigClass($type->getCollectionValueType()) : null;
-
-            if (\is_array($value) && $valueClass = self::getConfigClass($type)) {
-                $value = self::dumpConfig($valueClass, $value, $indent.'    ');
-            } elseif (\is_array($value) && $itemClass) {
-                $items = '';
-                foreach ($value as $k => $item) {
-                    $items .= \sprintf("%s        %s%s,\n", $indent, array_is_list($value) ? '' : var_export($k, true).' => ', \is_array($item) ? self::dumpConfig($itemClass, $item, $indent.'        ') : self::export($item, $indent.'        '));
-                }
-                $value = "[\n".$items.$indent.'    ]';
-            } else {
-                $value = self::export($value, $indent.'    ');
-            }
-
-            $code .= \sprintf("%s    %s: %s,\n", $indent, $members[$key]->name, $value);
+            $code .= \sprintf("%s    %s: %s,\n", $indent, $members[$key]->name, self::dumpValue($members[$key], $members[$key]->type, $value, $indent.'    '));
         }
 
         return $code.$indent.')';
+    }
+
+    /**
+     * Returns the PHP expression that states the value of a member, or of an item of a member, with the classes of its type.
+     */
+    private static function dumpValue(Member $member, Type $type, mixed $value, string $indent): string
+    {
+        if ($type instanceof NullableType) {
+            $type = $type->getWrappedType();
+        }
+
+        if (!\is_array($value) || self::isNormalized($member, $type)) {
+            return self::export($value, $indent);
+        }
+
+        if (null !== $member->node?->types && self::isClassType($type)) {
+            return self::dumpVariant($member, $value, $indent);
+        }
+
+        if (null !== $class = self::getSectionClass($type, $member->node)) {
+            return self::dumpConfig($class, $value, $indent);
+        }
+
+        if (!$type instanceof CollectionType || !$value) {
+            return self::export($value, $indent);
+        }
+
+        $items = '';
+        foreach ($value as $key => $item) {
+            $items .= \sprintf("%s    %s%s,\n", $indent, array_is_list($value) ? '' : var_export($key, true).' => ', self::dumpValue($member, $type->getCollectionValueType(), $item, $indent.'    '));
+        }
+
+        return "[\n".$items.$indent.']';
+    }
+
+    /**
+     * Returns the PHP expression that states the options of the type that a configuration selects among the classes of a member.
+     */
+    private static function dumpVariant(Member $member, array $value, string $indent): string
+    {
+        $types = $member->node->types;
+        $typeKey = $member->node->typeKey;
+        $options = array_diff_key($value, $types, null !== $typeKey ? [$typeKey => true] : []);
+        $selected = array_keys(array_intersect_key($value, $types));
+        $name = null !== $typeKey ? $value[$typeKey] ?? null : null;
+
+        if (null === $name && null !== $typeKey && $options && \is_object($member->default)) {
+            // options set next to the type key go to the type of the default object
+            $name = array_search($member->default::class, $types, true);
+        }
+
+        $name ??= 1 === \count($selected) ? $selected[0] : null;
+
+        if (!\is_string($name) || !isset($types[$name]) || array_diff($selected, [$name]) || ($options && null === $typeKey) || !\is_array($value[$name] ?? [])) {
+            // a configuration that selects no single type is left to the tree
+            return self::export($value, $indent);
+        }
+
+        return self::dumpConfig($types[$name], $options + ($value[$name] ?? []), $indent);
     }
 
     /**
@@ -131,15 +176,53 @@ final class ConfigClassDumper
     }
 
     /**
+     * Returns the configuration class of a section, which a value object is not.
+     *
      * @return class-string|null
      */
-    private static function getConfigClass(Type $type): ?string
+    private static function getSectionClass(Type $type, ?Node $node): ?string
     {
         if ($type instanceof NullableType) {
             $type = $type->getWrappedType();
         }
 
-        return $type instanceof ObjectType && !$type instanceof EnumType ? $type->getClassName() : null;
+        return $type instanceof ObjectType && !$type instanceof EnumType && null === ConfigClass::getValueObjectNodeType($type, $node) ? $type->getClassName() : null;
+    }
+
+    /**
+     * Tells whether a type is a class that is not an enum, or a union of them.
+     */
+    private static function isClassType(Type $type): bool
+    {
+        foreach ($type instanceof UnionType ? $type->getTypes() : [$type] as $t) {
+            if (!$t instanceof ObjectType || $t instanceof EnumType) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Tells whether a hook lets the node of a member accept other values than the ones of its type.
+     */
+    private static function isNormalized(Member $member, Type $type): bool
+    {
+        if (null !== $member->node?->normalize || null !== $member->node?->definition) {
+            return true;
+        }
+
+        $class = self::getSectionClass($type, $member->node);
+
+        return null !== $class && null !== self::getClassNode($class)?->normalize;
+    }
+
+    /**
+     * @param class-string $class
+     */
+    private static function getClassNode(string $class): ?Node
+    {
+        return ((new \ReflectionClass($class))->getAttributes(Node::class)[0] ?? null)?->newInstance();
     }
 
     private static function export(mixed $value, string $indent): string
@@ -175,22 +258,29 @@ final class ConfigClassDumper
         $notSet = 'NotSet';
         $doc = null;
 
-        if ($type instanceof BuiltinType && TypeIdentifier::MIXED === $type->getTypeIdentifier()) {
+        if (($type instanceof BuiltinType && TypeIdentifier::MIXED === $type->getTypeIdentifier()) || self::isNormalized($member, $type)) {
+            // a hook that normalizes or replaces the node accepts what it turns into the type
             return ['mixed', null];
         }
 
-        if ($class = self::getConfigClass($type)) {
+        $sectionClass = self::getSectionClass($type, $member->node);
+        $wrapped = array_values(array_intersect([...$member->node?->acceptAndWrap ?? [], ...(null !== $sectionClass ? self::getClassNode($sectionClass)?->acceptAndWrap ?? [] : [])], ['string', 'int', 'bool']));
+
+        if (null !== $member->node?->types && self::isClassType($type)) {
+            $classes = array_values(array_unique($member->node->types));
+            $types = [...array_map($name, $classes), 'Partial', 'array'];
+            $doc = \sprintf('%s|array<string, mixed>%s|%s', self::describeObjects($classes, $name), $nullable ? '|null' : '', $notSet);
+        } elseif (null !== $sectionClass) {
             // a section that can be enabled or disabled also takes a boolean, and null to disable it
-            $types = [$name($class), 'Partial', 'array', ...($nullable ? ['bool'] : [])];
-            $doc = \sprintf('%s|Partial<%1$s>|array<string, mixed>%s|%s', $name($class), $nullable ? '|bool|null' : '', $notSet);
+            $types = [$name($sectionClass), 'Partial', 'array', ...$wrapped, ...($wrapped ? [$param] : []), ...($nullable ? ['bool'] : [])];
+            $doc = \sprintf('%s|array<string, mixed>%s|%s', self::describeObjects([$sectionClass], $name), implode('', array_map(static fn ($t) => '|'.$t, array_unique([...$wrapped, ...($nullable ? ['bool', 'null'] : [])]))), $notSet);
+        } elseif (null !== $nodeType = ConfigClass::getValueObjectNodeType($type, $member->node)) {
+            $types = [$name($type->getClassName()), ...self::getScalarTypes($nodeType), $param];
         } elseif ($type instanceof EnumType) {
             $types = [$name($type->getClassName()), ...($type instanceof BackedEnumType ? [$type->getBackingType()->getTypeIdentifier()->value] : []), $param];
         } elseif ($type instanceof CollectionType) {
-            $wrapped = array_intersect($member->node?->acceptAndWrap ?? [], ['string', 'int', 'bool']);
             $types = ['array', ...$wrapped, ...($wrapped ? [$param] : [])];
-            $itemClass = self::getConfigClass($type->getCollectionValueType());
-            $itemType = $itemClass ? \sprintf('%s|Partial<%1$s>|array<string, mixed>', $name($itemClass)) : (string) $type->getCollectionValueType();
-            $doc = \sprintf('%s<%s>%s|%s', $type->isList() ? 'list' : 'array', $itemType, implode('', array_map(static fn ($t) => '|'.$t, [...$wrapped, ...($nullable ? ['null'] : [])])), $notSet);
+            $doc = \sprintf('%s<%s>%s|%s', $type->isList() ? 'list' : 'array', self::describeItemType($member, $type->getCollectionValueType(), $name), implode('', array_map(static fn ($t) => '|'.$t, [...$wrapped, ...($nullable ? ['null'] : [])])), $notSet);
         } else {
             $types = [$param];
             foreach ($type instanceof UnionType ? $type->getTypes() : [$type] as $scalar) {
@@ -204,5 +294,64 @@ final class ConfigClassDumper
         }
 
         return [implode('|', array_unique([...$types, $notSet])), $doc];
+    }
+
+    /**
+     * Returns the PHPDoc type of the items of a collection member.
+     *
+     * @param \Closure(class-string): string $name
+     */
+    private static function describeItemType(Member $member, Type $type, \Closure $name): string
+    {
+        $nullable = $type instanceof NullableType;
+        $wrappedType = $nullable ? $type->getWrappedType() : $type;
+        $null = $nullable ? '|null' : '';
+
+        if (null !== $member->node?->types && self::isClassType($wrappedType)) {
+            return self::describeObjects(array_values(array_unique($member->node->types)), $name).'|array<string, mixed>'.$null;
+        }
+
+        if (null !== $class = self::getSectionClass($wrappedType, $member->node)) {
+            return self::describeObjects([$class], $name).'|array<string, mixed>'.$null;
+        }
+
+        if (null !== $nodeType = ConfigClass::getValueObjectNodeType($wrappedType, $member->node)) {
+            return implode('|', [$name($wrappedType->getClassName()), ...self::getScalarTypes($nodeType)]).$null;
+        }
+
+        if ($wrappedType instanceof EnumType) {
+            return $name($wrappedType->getClassName()).($wrappedType instanceof BackedEnumType ? '|'.$wrappedType->getBackingType()->getTypeIdentifier()->value : '').$null;
+        }
+
+        return (string) $type;
+    }
+
+    /**
+     * Returns the PHPDoc type of the instances and of the partial instances of the given classes.
+     *
+     * @param list<class-string>             $classes
+     * @param \Closure(class-string): string $name
+     */
+    private static function describeObjects(array $classes, \Closure $name): string
+    {
+        $names = implode('|', array_map($name, $classes));
+
+        return \sprintf('%s|Partial<%s>', $names, $names);
+    }
+
+    /**
+     * @param 'string'|'integer'|'float'|'boolean'|'scalar' $nodeType
+     *
+     * @return list<string>
+     */
+    private static function getScalarTypes(string $nodeType): array
+    {
+        return match ($nodeType) {
+            'integer' => ['int'],
+            'float' => ['float'],
+            'boolean' => ['bool'],
+            'scalar' => ['string', 'int', 'float', 'bool'],
+            default => ['string'],
+        };
     }
 }

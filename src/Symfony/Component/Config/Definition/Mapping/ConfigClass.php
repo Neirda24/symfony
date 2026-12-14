@@ -956,6 +956,18 @@ final class ConfigClass
     }
 
     /**
+     * Returns the type of the node of the scalar that creates a value object of the given type, or null when the type is no value object.
+     *
+     * @return 'string'|'integer'|'float'|'boolean'|'scalar'|null
+     *
+     * @internal
+     */
+    public static function getValueObjectNodeType(Type $type, ?Node $node): ?string
+    {
+        return self::getValueFactory($type, $node)[1] ?? null;
+    }
+
+    /**
      * @param class-string $class
      *
      * @return list<Member>
