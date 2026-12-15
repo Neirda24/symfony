@@ -1,6 +1,11 @@
 CHANGELOG
 =========
 
+8.3
+---
+
+ * Check the `is_granted` criteria of route variants against the current user
+
 8.2
 ---
 

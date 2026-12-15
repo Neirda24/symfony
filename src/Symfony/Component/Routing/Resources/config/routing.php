@@ -14,6 +14,7 @@ namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\Config\Loader\LoaderResolver;
 use Symfony\Component\HttpKernel\EventListener\RouterListener;
+use Symfony\Component\HttpKernel\EventListener\RouteVariantListener;
 use Symfony\Component\Routing\CacheWarmer\RouterCacheWarmer;
 use Symfony\Component\Routing\Controller\RedirectController;
 use Symfony\Component\Routing\DependencyInjection\RequestContextResetter;
@@ -196,6 +197,12 @@ return static function (ContainerConfigurator $container) {
             ])
             ->tag('kernel.event_subscriber')
             ->tag('monolog.logger', ['channel' => 'request'])
+
+        ->set('router.route_variant_listener', RouteVariantListener::class)
+            ->args([
+                service('security.route_variant_listener.is_granted')->nullOnInvalid(),
+            ])
+            ->tag('kernel.event_subscriber')
 
         ->alias('Symfony\\Bundle\\FrameworkBundle\\Controller\\RedirectController', RedirectController::class)
             ->public()

@@ -1,0 +1,16 @@
+imports:
+    - { resource: ./../config/framework.yml }
+
+security:
+    password_hashers:
+        Symfony\Component\Security\Core\User\InMemoryUser: plaintext
+    providers:
+        in_memory:
+            memory:
+                users:
+                    admin: { password: test, roles: [ROLE_ADMIN] }
+                    user: { password: test, roles: [ROLE_USER] }
+    firewalls:
+        main:
+            http_basic: ~
+            stateless: true

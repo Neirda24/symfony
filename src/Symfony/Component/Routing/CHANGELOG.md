@@ -8,6 +8,7 @@ CHANGELOG
  * Add `--query` option to `router:match`
  * Make `UrlMatcher` add the context query string to the request it builds for route conditions
  * Add the `#[RedirectFrom]` attribute to add a route that redirects to the route defined next to it
+ * Add the `variant` route option, to declare the routes of a resource that differ by the formats they produce or consume, by headers or by the roles they require; `RouteVariants` gives their list to the first of them, in the `_route_variants` default
 
 8.2
 ---
