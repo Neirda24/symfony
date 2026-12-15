@@ -14,11 +14,14 @@ namespace Symfony\Component\DependencyInjection\Tests\Extension;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Exception\InvalidTypeException;
+use Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass;
 use Symfony\Component\DependencyInjection\Compiler\ValidateEnvPlaceholdersPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Extension\AbstractExtension;
+use Symfony\Component\DependencyInjection\Extension\ConfigClassExtension;
+use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\LimitsConfig;
@@ -121,14 +124,24 @@ class TypedConfigEnvVarsTest extends TestCase
         $container->compile();
     }
 
-    public function testARuleBetweenKnownMembersIsSkippedOnceAnotherMemberComesFromAnEnvVar()
+    public function testARuleBetweenKnownMembersFailsTheBuildWhenAnotherMemberComesFromAnEnvVar()
     {
         $container = $this->createContainer(new LimitsExtension(), ['min' => 5, 'max' => 1, 'timeout' => '%env(int:LIMITS_TIMEOUT)%']);
 
-        // the lazy instance skips the constructor, and the rule with it, although the rule reads no env var
-        $container->compile();
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('Invalid configuration for path "limits": The minimum 5 exceeds the maximum 1.');
 
-        $this->addToAssertionCount(1);
+        $container->compile();
+    }
+
+    public function testARuleOfAnAppConfigFailsTheBuildWhenAnotherMemberComesFromAnEnvVar()
+    {
+        $container = $this->createContainer(new ConfigClassExtension('limits', LimitsConfig::class), ['min' => 5, 'max' => 1, 'timeout' => '%env(int:LIMITS_TIMEOUT)%']);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('Invalid configuration for path "limits": The minimum 5 exceeds the maximum 1.');
+
+        $container->compile();
     }
 
     public function testARuleOnAMemberThatAnEnvVarGivesRunsWhenTheContainerCreatesTheConfigService()
@@ -141,6 +154,36 @@ class TypedConfigEnvVarsTest extends TestCase
         $this->expectExceptionMessage('The minimum 5 exceeds the maximum 1.');
 
         $this->getFromDumpedContainer($container, 'limits', ['LIMITS_MAX' => '1']);
+    }
+
+    public function testARuleOnAMemberThatAnEnvVarGivesRunsBeforeAServiceReceivesTheMember()
+    {
+        $container = $this->createContainer(new LimitsExtension(static function (LimitsConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('client', TimeoutClient::class)->public()->args([config_value($config, 'max')]);
+        }), ['min' => 5, 'max' => '%env(int:LIMITS_MAX)%']);
+        $container->compile();
+
+        self::assertSame(8, $this->getFromDumpedContainer($container, 'client', ['LIMITS_MAX' => '8'])->timeout);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The minimum 5 exceeds the maximum 1.');
+
+        $this->getFromDumpedContainer($container, 'client', ['LIMITS_MAX' => '1'], 'Invalid');
+    }
+
+    public function testOnlyTheRulesOnMembersThatEnvVarsGiveAreLeftToTheContainer()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['timeout' => '%env(int:LIMITS_TIMEOUT)%']);
+        (new MergeExtensionConfigurationPass())->process($container);
+
+        self::assertSame([], $container->getDefinition(LimitsConfig::class)->getMethodCalls());
+
+        $container = $this->createContainer(new LimitsExtension(), ['max' => '%env(int:LIMITS_MAX)%']);
+        (new MergeExtensionConfigurationPass())->process($container);
+        [[$method, $arguments]] = $container->getDefinition(LimitsConfig::class)->getMethodCalls();
+
+        self::assertSame('checkBounds', $method);
+        self::assertSame(['$min', '$max'], array_keys($arguments));
     }
 
     public function testTheEnvPlaceholdersPassChecksTheProcessedArray()
@@ -195,7 +238,7 @@ class TypedConfigEnvVarsTest extends TestCase
         $container->compile();
     }
 
-    private function createContainer(AbstractExtension $extension, array $config): ContainerBuilder
+    private function createContainer(ExtensionInterface $extension, array $config): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->registerExtension($extension);
@@ -204,9 +247,9 @@ class TypedConfigEnvVarsTest extends TestCase
         return $container;
     }
 
-    private function getFromDumpedContainer(ContainerBuilder $container, string $id, array $env): object
+    private function getFromDumpedContainer(ContainerBuilder $container, string $id, array $env, string $suffix = ''): object
     {
-        $class = 'TypedConfigEnvVarsTest_'.$this->name();
+        $class = 'TypedConfigEnvVarsTest_'.$this->name().$suffix;
         eval('?>'.(new PhpDumper($container))->dump(['class' => $class]));
 
         $_ENV += $env;

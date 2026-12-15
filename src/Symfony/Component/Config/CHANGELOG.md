@@ -15,6 +15,7 @@ CHANGELOG
  * Map `array{...}` shapes to array nodes with a child per key
  * Add the `listOf`, `mapOf` and `values` options to `#[Node]`, to declare items and allowed values without the PHPDoc parser
  * Create an instance whose members env vars give, and their types cannot hold, without its constructor: these members and the properties its constructor sets stay uninitialized until the container runs, instead of rejecting the configuration
+ * Add the `#[Validate]` attribute to check the members of a configuration class named by the parameters of a public static method, when the configuration is hydrated, or once the container resolves the env vars of one of them
  * Add a union of shapes per type to the shapes generated for a section with a `typeKey`
  * Add `ConfigClass::map()` to describe the instances of a configuration class, such as service definitions, instead of creating them
  * Add `ConfigClass::toArray()` to turn an instance of a configuration class into the configuration it stands for, without the members that hold their default value, so that it merges with other configurations

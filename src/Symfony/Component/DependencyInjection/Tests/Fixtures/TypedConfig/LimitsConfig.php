@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig;
 
+use Symfony\Component\Config\Definition\Attribute\Validate;
 use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
 
 #[AsConfigService]
@@ -22,6 +23,11 @@ final class LimitsConfig
         public readonly int $min = 1,
         public readonly int $max = 10,
     ) {
+    }
+
+    #[Validate]
+    public static function checkBounds(int $min, int $max): void
+    {
         if ($min > $max) {
             throw new \InvalidArgumentException(\sprintf('The minimum %d exceeds the maximum %d.', $min, $max));
         }

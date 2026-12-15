@@ -14,6 +14,7 @@ namespace Symfony\Component\Config\Definition\Mapping;
 use PHPStan\PhpDocParser\Parser\PhpDocParser;
 use Symfony\Component\Config\Definition\ArrayNode;
 use Symfony\Component\Config\Definition\Attribute\Node;
+use Symfony\Component\Config\Definition\Attribute\Validate;
 use Symfony\Component\Config\Definition\BaseNode;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\ExprBuilder;
@@ -55,6 +56,11 @@ final class ConfigClass
      * @var array<class-string, list<Member>>
      */
     private static array $members = [];
+
+    /**
+     * @var array<class-string, list<array{string, list<string>}>>
+     */
+    private static array $validators = [];
     private static TypeResolver $typeResolver;
 
     /**
@@ -159,7 +165,7 @@ final class ConfigClass
     /**
      * Walks a processed configuration as hydrate() does, but lets env placeholders through and creates each object with $instantiate.
      *
-     * @param \Closure(class-string, array<array-key, mixed>, bool, array{class-string, string}|null): object $instantiate Receives the class, the values by member name or the arguments by position, whether they are arguments rather than properties, and the static method that creates the object instead of its constructor
+     * @param \Closure(class-string, array<array-key, mixed>, bool, array{class-string, string}|null, list<array{string, array<string, mixed>}>): object $instantiate Receives the class, the values by member name or the arguments by position, whether they are arguments rather than properties, the static method that creates the object instead of its constructor, and the #[Validate] methods to call once the object is created, with their arguments by name, as env vars give some of them
      */
     public function map(array $config, \Closure $instantiate, string $path = ''): object
     {
@@ -210,6 +216,8 @@ final class ConfigClass
             }
 
             self::applyClassAttribute($node, $class);
+            // a wrong validation method is reported with the tree rather than with the first configuration it would check
+            self::getValidators($class);
         } finally {
             unset($this->classesBeingConfigured[$class]);
         }
@@ -616,8 +624,10 @@ final class ConfigClass
             $values[$member->name] = self::hydrateValue($member->type, $config[$member->key], $memberPath, $class, $member, $member->node?->keyAttribute, $instantiate);
         }
 
+        [$checks, $deferredChecks] = self::prepareValidators($class, $config, $values);
+
         if ($instantiate) {
-            return $instantiate($class, $values, null !== (new \ReflectionClass($class))->getConstructor(), null);
+            return $instantiate($class, $values, null !== (new \ReflectionClass($class))->getConstructor(), null, $deferredChecks);
         }
 
         $unknown = array_filter($values, static fn (mixed $value): bool => $value instanceof EnvValue);
@@ -628,10 +638,7 @@ final class ConfigClass
             try {
                 $object = self::instantiate($class, $values);
             } catch (\Exception|\TypeError|\ValueError $e) {
-                $e = new InvalidConfigurationException(\sprintf('Invalid configuration for path "%s": ', $path).$e->getMessage(), 0, $e);
-                $e->setPath($path);
-
-                throw $e;
+                throw self::createInvalidConfigurationException($path, $e);
             } catch (\Error $e) {
                 // a constructor that reads what a nested instance knows only at runtime can run only at runtime too
                 if (null === self::describeUnknownRead($e)) {
@@ -644,10 +651,96 @@ final class ConfigClass
             [$object, $messages] = self::createPartialInstance($class, $values, $unknown, $path);
         }
 
+        foreach ($checks as [$method, $arguments]) {
+            try {
+                $class::$method(...$arguments);
+            } catch (\Exception|\TypeError|\ValueError $e) {
+                throw self::createInvalidConfigurationException($path, $e);
+            }
+        }
+
         self::$instances ??= new \WeakMap();
         self::$instances[$object] = [$path, $config, $messages];
 
         return $object;
+    }
+
+    /**
+     * Splits the #[Validate] methods of a class into the ones that check known values, and the ones that check a member an env var gives.
+     *
+     * @param class-string $class
+     *
+     * @return array{list<array{string, array<string, mixed>}>, list<array{string, array<string, mixed>}>} The methods with their arguments by name
+     */
+    private static function prepareValidators(string $class, array $config, array $values): array
+    {
+        $members = array_column(self::getMembers($class), null, 'name');
+        $checks = [[], []];
+
+        foreach (self::getValidators($class) as [$method, $names]) {
+            $arguments = [];
+            $deferred = false;
+
+            foreach ($names as $name) {
+                $arguments[$name] = \array_key_exists($name, $values) ? $values[$name] : $members[$name]->default;
+                $deferred = $deferred || self::holdsEnv($config[$members[$name]->key] ?? null);
+            }
+
+            $checks[(int) $deferred][] = [$method, $arguments];
+        }
+
+        return $checks;
+    }
+
+    /**
+     * @param class-string $class
+     *
+     * @return list<array{string, list<string>}> The #[Validate] methods of the class, with the members that each one checks
+     */
+    private static function getValidators(string $class): array
+    {
+        if (isset(self::$validators[$class])) {
+            return self::$validators[$class];
+        }
+
+        $members = array_column(self::getMembers($class), null, 'name');
+        $validators = [];
+
+        foreach ((new \ReflectionClass($class))->getMethods() as $method) {
+            if (!$method->getAttributes(Validate::class)) {
+                continue;
+            }
+
+            if (!$method->isStatic() || !$method->isPublic()) {
+                throw new \LogicException(\sprintf('The validation method "%s::%s()" must be public and static: it receives the members it checks, and the container calls it once the env vars that give them are resolved.', $class, $method->name));
+            }
+
+            $names = [];
+            foreach ($method->getParameters() as $parameter) {
+                if ($parameter->isVariadic() || !isset($members[$parameter->name])) {
+                    throw new \LogicException(\sprintf('The parameter "$%s" of the validation method "%s::%s()" must be named after a member of the class: "$%s".', $parameter->name, $class, $method->name, implode('", "$', array_keys($members))));
+                }
+
+                $names[] = $parameter->name;
+            }
+
+            $validators[] = [$method->name, $names];
+        }
+
+        return self::$validators[$class] = $validators;
+    }
+
+    private static function holdsEnv(mixed $value): bool
+    {
+        return \is_array($value) ? array_any($value, self::holdsEnv(...)) : \is_string($value) && BaseNode::isPlaceholder($value);
+    }
+
+    private static function createInvalidConfigurationException(string $path, \Throwable $previous): InvalidConfigurationException
+    {
+        $e = new InvalidConfigurationException(\sprintf('Invalid configuration for path "%s": ', $path).$previous->getMessage(), 0, $previous);
+        $e->setPath($path);
+
+        return $e;
     }
 
     /**

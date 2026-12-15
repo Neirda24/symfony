@@ -107,9 +107,10 @@ final class ConfigServices
     /**
      * @param class-string                     $class
      * @param array<array-key, mixed>          $values  The values by member name, or the arguments of a value object by position
-     * @param array{class-string, string}|null $factory
+     * @param array{class-string, string}|null                 $factory
+     * @param list<array{string, array<string, mixed>}>        $checks  The #[Validate] methods that check values given by env vars, with their arguments by name
      */
-    private static function createDefinition(string $class, array $values, bool $arguments, ?array $factory): Definition
+    private static function createDefinition(string $class, array $values, bool $arguments, ?array $factory, array $checks = []): Definition
     {
         $definition = new Definition($class);
 
@@ -123,6 +124,11 @@ final class ConfigServices
                 $arguments => $definition->setArgument('$'.$name, $value),
                 default => $definition->setProperty($name, $value),
             };
+        }
+
+        // the container calls them on the instance once it is created, before any service receives it or one of its properties
+        foreach ($checks as [$method, $checkArguments]) {
+            $definition->addMethodCall($method, array_combine(array_map(static fn (string $name): string => '$'.$name, array_keys($checkArguments)), $checkArguments));
         }
 
         return $definition;

@@ -57,12 +57,9 @@ final class ConfigClassExtension extends Extension implements ConfigurationInter
     {
         $config = $this->processConfiguration($this, $configs);
         $configClass = new ConfigClass($this->class);
-        $container->resolveEnvPlaceholders($config, null, $usedEnvs);
 
-        if (!$usedEnvs) {
-            // a configuration without env vars is known in full, so the class checks it while the container is compiled
-            $configClass->hydrate($config, $this->alias);
-        }
+        // the class checks the values known while the container is compiled, and leaves the ones of env vars to the definitions
+        $configClass->hydrate($config, $this->alias);
 
         // the definitions create the instance at runtime, when the env vars have their values and their types
         ConfigServices::register($configClass, $config, $container, $this->alias, true);
