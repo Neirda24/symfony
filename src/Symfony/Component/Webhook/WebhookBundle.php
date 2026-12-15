@@ -25,6 +25,8 @@ use Symfony\Component\Webhook\Client\RequestParserInterface;
 use Symfony\Component\Webhook\DependencyInjection\Config\WebhookConfig;
 use Symfony\Component\Webhook\DependencyInjection\RemoveMissingDependenciesPass;
 
+use function Symfony\Component\DependencyInjection\Loader\Configurator\config_value;
+
 /**
  * Provides the services that send and receive webhooks.
  */
@@ -92,7 +94,7 @@ class WebhookBundle extends AbstractBundle implements TypedConfigExtensionInterf
             ->replaceArgument(3, $config->idHeaderName)
             ->replaceArgument(4, $config->timestampHeaderName)
             ->replaceArgument(5, $config->signatureFormat)
-            ->replaceArgument(6, $config->timestampTolerance);
+            ->replaceArgument(6, config_value($config, 'timestampTolerance'));
 
         $container->getDefinition('webhook.test.request_factory')
             ->replaceArgument(0, $secrets)

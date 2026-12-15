@@ -93,14 +93,19 @@ class WebhookBundleTest extends TestCase
         $this->assertSame('sha256='.hash_hmac('sha256', 'the-eventthe-id{"foo":"bar"}', 'the-secret'), $headers['webhook-signature']);
     }
 
-    public function testTheTimestampToleranceCannotComeFromAnEnvVar()
+    public function testTheTimestampToleranceCanComeFromAnEnvVar()
     {
         $kernel = new TestWebhookKernel('env_tolerance', true, $this->varDir);
+        $_ENV['WEBHOOK_TOLERANCE'] = '60';
 
-        $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('The value of "webhook.timestamp_tolerance" is an env var');
+        try {
+            $kernel->boot();
+            $parser = $kernel->getContainer()->get('test.webhook.request_parser');
+        } finally {
+            unset($_ENV['WEBHOOK_TOLERANCE']);
+        }
 
-        $kernel->boot();
+        $this->assertSame(60, (new \ReflectionProperty($parser, 'timestampTolerance'))->getValue($parser));
     }
 
     public function testNothingIsRegisteredWhenDisabled()
