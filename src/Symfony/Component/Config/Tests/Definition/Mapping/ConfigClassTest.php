@@ -45,6 +45,7 @@ use Symfony\Component\Config\Tests\Fixtures\Mapping\StorageConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\TreeConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\UntypedUnionConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\ValueObjectConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\WindowedConfig;
 
 class ConfigClassTest extends TestCase
 {
@@ -177,7 +178,7 @@ class ConfigClassTest extends TestCase
         $this->assertSame('env_123_URL', $config->url);
     }
 
-    public function testEnvVarsInMembersThatRejectStringsThrowWhenRead()
+    public function testEnvVarsInMembersThatRejectStringsLeaveThemUninitialized()
     {
         BaseNode::setPlaceholderUniquePrefix('env_123');
 
@@ -185,56 +186,64 @@ class ConfigClassTest extends TestCase
 
         $this->assertSame('https://example.com', $config->url);
         $this->assertSame(3, $config->retries);
+        $this->assertFalse((new \ReflectionProperty($config, 'timeout'))->isInitialized($config));
 
-        $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('The value of "acme.timeout" is an env var, which the member "Symfony\Component\Config\Tests\Fixtures\Mapping\EnvConfig::$timeout" of type "int" cannot hold while the container is compiled.');
-
-        $config->timeout;
+        try {
+            $config->timeout;
+            $this->fail('The member is initialized.');
+        } catch (\Error $e) {
+            $this->assertSame('The value of "acme.timeout" is an env var, which the member "Symfony\Component\Config\Tests\Fixtures\Mapping\EnvConfig::$timeout" of type "int" cannot hold while the container is compiled, so the member stays uninitialized until the container runs. Resolve it at compile time with #[Node(resolvesAtCompileTime: true)], or accept a string in the type of the member.', ConfigClass::describeUnknownRead($e));
+        }
     }
 
-    public function testTheLazyInstanceThrowsOnceComparedClonedOrAskedWhetherAMemberIsSet()
+    public function testThePartialInstanceCanBeComparedAndCloned()
     {
         BaseNode::setPlaceholderUniquePrefix('env_123');
 
         $config = $this->process(EnvConfig::class, [['timeout' => 'env_123_TIMEOUT']]);
-        $operations = [
-            'comparing' => static fn () => $config == new EnvConfig(),
-            'cloning' => static fn () => clone $config,
-            'asking whether the member is set' => static fn () => (new \ReflectionProperty($config, 'timeout'))->isInitialized($config),
-        ];
 
-        foreach ($operations as $operation => $operate) {
-            try {
-                $operate();
-                self::fail(\sprintf('The lazy instance does not throw when %s.', $operation));
-            } catch (\LogicException $e) {
-                self::assertStringContainsString('The value of "acme.timeout" is an env var', $e->getMessage(), $operation);
-            }
-        }
+        $this->assertNotEquals(new EnvConfig(), $config);
+        $this->assertEquals($config, clone $config);
     }
 
-    public function testEnvVarsInValueObjectsThrowWhenRead()
+    public function testEnvVarsInValueObjectsLeaveThemUninitialized()
     {
         BaseNode::setPlaceholderUniquePrefix('env_123');
 
         $config = $this->process(ValueObjectConfig::class, [['dsn' => 'env_123_DSN', 'replicas' => ['env_123_REPLICA']]]);
 
         $this->assertEquals(new Port(80), $config->port);
-
-        $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('The value of "acme.dsn" is an env var');
-
-        $config->dsn;
+        $this->assertFalse((new \ReflectionProperty($config, 'dsn'))->isInitialized($config));
+        $this->assertFalse((new \ReflectionProperty($config, 'replicas'))->isInitialized($config));
     }
 
-    public function testEnvVarsThatAConstructorNeedsAreRejected()
+    public function testPropertiesThatAConstructorSetsStayUninitializedWhenEnvVarsFeedIt()
     {
         BaseNode::setPlaceholderUniquePrefix('env_123');
 
-        $this->expectException(InvalidConfigurationException::class);
-        $this->expectExceptionMessage('The value of "acme.seconds" is an env var');
+        $config = $this->process(ComputedConfig::class, [['seconds' => 'env_123_SECONDS']]);
 
-        $this->process(ComputedConfig::class, [['seconds' => 'env_123_SECONDS']]);
+        try {
+            $config->milliseconds;
+            $this->fail('The property is initialized.');
+        } catch (\Error $e) {
+            $this->assertSame('The property "Symfony\Component\Config\Tests\Fixtures\Mapping\ComputedConfig::$milliseconds" is set by the constructor, which runs only once the container runs, as the configuration of "acme" holds env vars whose values are unknown while the container is compiled.', ConfigClass::describeUnknownRead($e));
+        }
+    }
+
+    public function testAConstructorThatReadsWhatANestedInstanceDoesNotKnowYetIsLeftToTheContainer()
+    {
+        BaseNode::setPlaceholderUniquePrefix('env_123');
+
+        $config = $this->process(WindowedConfig::class, [['window' => ['seconds' => 'env_123_SECONDS'], 'name' => 'pool']]);
+
+        $this->assertSame('pool', $config->name);
+        $this->assertFalse((new \ReflectionProperty($config, 'label'))->isInitialized($config));
+    }
+
+    public function testErrorsOfOtherUninitializedPropertiesAreNotExplained()
+    {
+        $this->assertNull(ConfigClass::describeUnknownRead(new \Error('Typed property Foo::$bar must not be accessed before initialization')));
     }
 
     public function testEnvVarsOfMembersResolvedAtCompileTimeAreResolved()

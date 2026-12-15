@@ -14,7 +14,7 @@ CHANGELOG
  * Read the constraints of PHPDoc types that TypeInfo does not keep: `non-empty-string`, `positive-int`, `int<min, max>`, literal types, `value-of<Enum>`, `class-string<T>`, `non-empty-list<T>`
  * Map `array{...}` shapes to array nodes with a child per key
  * Add the `listOf`, `mapOf` and `values` options to `#[Node]`, to declare items and allowed values without the PHPDoc parser
- * Leave the members whose env var their type cannot hold uninitialized, throwing once they are read, instead of rejecting the configuration
+ * Create an instance whose members env vars give, and their types cannot hold, without its constructor: these members and the properties its constructor sets stay uninitialized until the container runs, instead of rejecting the configuration
  * Add a union of shapes per type to the shapes generated for a section with a `typeKey`
  * Add `ConfigClass::map()` to describe the instances of a configuration class, such as service definitions, instead of creating them
  * Add `ConfigClass::toArray()` to turn an instance of a configuration class into the configuration it stands for, without the members that hold their default value, so that it merges with other configurations

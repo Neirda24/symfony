@@ -37,7 +37,7 @@ class TypedConfigEnvVarsTest extends TestCase
         }), ['enabled' => '%env(bool:LIMITS_ENABLED)%']);
 
         $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('The value of "limits.enabled" is an env var, which the member "'.LimitsConfig::class.'::$enabled" of type "bool" cannot hold while the container is compiled.');
+        $this->expectExceptionMessage('The value of "limits.enabled" is an env var, which the member "'.LimitsConfig::class.'::$enabled" of type "bool" cannot hold while the container is compiled, so the member stays uninitialized until the container runs.');
 
         $container->compile();
     }
@@ -119,13 +119,23 @@ class TypedConfigEnvVarsTest extends TestCase
         self::assertSame('%env(int:LIMITS_TIMEOUT)%', $container->resolveEnvPlaceholders($config['timeout'], '%%env(%s)%%'));
     }
 
-    public function testAMemberThatTheConstructorComputesFromAnEnvVarFailsTheBuildEvenForTheConfigService()
+    public function testTheConfigServiceComputesAPropertyFromAnEnvVar()
     {
         $container = $this->createContainer(new WindowExtension(), ['seconds' => '%env(int:WINDOW_SECONDS)%']);
         $container->setAlias('window', WindowConfig::class)->setPublic(true);
+        $container->compile();
 
-        $this->expectException(InvalidConfigurationException::class);
-        $this->expectExceptionMessage('The value of "window.seconds" is an env var');
+        self::assertSame(3000, $this->getFromDumpedContainer($container, 'window', ['WINDOW_SECONDS' => '3'])->milliseconds);
+    }
+
+    public function testReadingAPropertyThatTheConstructorComputesFromAnEnvVarFailsTheBuild()
+    {
+        $container = $this->createContainer(new WindowExtension(static function (WindowConfig $config): void {
+            $config->milliseconds;
+        }), ['seconds' => '%env(int:WINDOW_SECONDS)%']);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('The property "'.WindowConfig::class.'::$milliseconds" is set by the constructor, which runs only once the container runs');
 
         $container->compile();
     }

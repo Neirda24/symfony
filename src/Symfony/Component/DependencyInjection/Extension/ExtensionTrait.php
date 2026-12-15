@@ -83,7 +83,16 @@ trait ExtensionTrait
             };
         }
 
-        $subject->loadConfig(...$arguments);
+        try {
+            $subject->loadConfig(...$arguments);
+        } catch (\Error $e) {
+            // reading a member that an env var gives fails with the error of an uninitialized property, which says neither the path nor what to do
+            if (null === $message = ConfigClass::describeUnknownRead($e)) {
+                throw $e;
+            }
+
+            throw new LogicException($message, 0, $e);
+        }
     }
 
     private function createContainerLoader(ContainerBuilder $container, ?string $env, bool $prepend): DelegatingLoader

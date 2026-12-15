@@ -58,6 +58,11 @@ final class ConfigClass
     private static TypeResolver $typeResolver;
 
     /**
+     * @var \WeakMap<object, array{string, array<array-key, mixed>, array<string, string>}>|null The path and the processed configuration of each instance that hydrate() creates, and why its uninitialized properties are unknown
+     */
+    private static ?\WeakMap $instances = null;
+
+    /**
      * @var array<class-string, true>
      */
     private array $classesBeingConfigured = [];
@@ -138,7 +143,7 @@ final class ConfigClass
     }
 
     /**
-     * Creates an instance of the class from a processed configuration.
+     * Creates an instance of the class from a processed configuration; an instance whose members env vars give is created without its constructor, and leaves them uninitialized.
      *
      * @param string $path The path of the processed configuration, for error messages
      *
@@ -615,27 +620,51 @@ final class ConfigClass
             return $instantiate($class, $values, null !== (new \ReflectionClass($class))->getConstructor(), null);
         }
 
-        if ($envValues = array_filter($values, static fn (mixed $value) => $value instanceof EnvValue)) {
-            return self::createLazyInstance($class, $values, $envValues, $path);
+        $unknown = array_filter($values, static fn (mixed $value): bool => $value instanceof EnvValue);
+        $object = null;
+        $messages = [];
+
+        if (!$unknown) {
+            try {
+                $object = self::instantiate($class, $values);
+            } catch (\Exception|\TypeError|\ValueError $e) {
+                $e = new InvalidConfigurationException(\sprintf('Invalid configuration for path "%s": ', $path).$e->getMessage(), 0, $e);
+                $e->setPath($path);
+
+                throw $e;
+            } catch (\Error $e) {
+                // a constructor that reads what a nested instance knows only at runtime can run only at runtime too
+                if (null === self::describeUnknownRead($e)) {
+                    throw $e;
+                }
+            }
         }
 
-        try {
-            if ((new \ReflectionClass($class))->getConstructor()) {
-                return new $class(...$values);
-            }
-
-            $object = new $class();
-            foreach ($values as $name => $value) {
-                $object->$name = $value;
-            }
-
-            return $object;
-        } catch (\Exception|\TypeError|\ValueError $e) {
-            $e = new InvalidConfigurationException(\sprintf('Invalid configuration for path "%s": ', $path).$e->getMessage(), 0, $e);
-            $e->setPath($path);
-
-            throw $e;
+        if (!$object) {
+            [$object, $messages] = self::createPartialInstance($class, $values, $unknown, $path);
         }
+
+        self::$instances ??= new \WeakMap();
+        self::$instances[$object] = [$path, $config, $messages];
+
+        return $object;
+    }
+
+    /**
+     * @param class-string $class
+     */
+    private static function instantiate(string $class, array $values): object
+    {
+        if ((new \ReflectionClass($class))->getConstructor()) {
+            return new $class(...$values);
+        }
+
+        $object = new $class();
+        foreach ($values as $name => $value) {
+            $object->$name = $value;
+        }
+
+        return $object;
     }
 
     private static function hydrateValue(Type $type, mixed $value, string $path, string $class, Member $member, ?string $keyAttribute = null, ?\Closure $instantiate = null): mixed
@@ -1444,46 +1473,72 @@ final class ConfigClass
 
     private static function createEnvValue(string $path, string $class, Member $member): EnvValue
     {
-        return new EnvValue(\sprintf('The value of "%s" is an env var, which the member "%s::$%s" of type "%s" cannot hold while the container is compiled. Read it from an instance created once the container runs, resolve it at compile time with #[Node(resolvesAtCompileTime: true)], or accept a string in the type of the member.', $path, $class, $member->name, $member->type));
+        return new EnvValue(\sprintf('The value of "%s" is an env var, which the member "%s::$%s" of type "%s" cannot hold while the container is compiled, so the member stays uninitialized until the container runs. Resolve it at compile time with #[Node(resolvesAtCompileTime: true)], or accept a string in the type of the member.', $path, $class, $member->name, $member->type));
     }
 
     /**
-     * Creates an instance whose members that need the value of an env var throw when they are read.
+     * Creates an instance without its constructor, whose properties that env vars give or that the constructor sets stay uninitialized.
      *
-     * @param class-string             $class
-     * @param array<string, EnvValue> $envValues
+     * @param class-string            $class
+     * @param array<string, EnvValue> $unknown
+     *
+     * @return array{object, array<string, string>} The instance, and why each uninitialized property is unknown
      */
-    private static function createLazyInstance(string $class, array $values, array $envValues, string $path): object
+    private static function createPartialInstance(string $class, array $values, array $unknown, string $path): array
     {
         $reflection = new \ReflectionClass($class);
-        $message = implode(' ', array_map(static fn (EnvValue $value) => $value->message, $envValues));
-        $properties = [];
+        $constructor = $reflection->getConstructor();
+        $object = $constructor ? $reflection->newInstanceWithoutConstructor() : new $class();
+        $messages = [];
 
         foreach (self::getMembers($class) as $member) {
-            if (!$reflection->hasProperty($member->name) || ($reflection->getConstructor() && !$reflection->getProperty($member->name)->isPromoted())) {
-                // the constructor needs the value of the env var to fill the member
-                $e = new InvalidConfigurationException($message);
-                $e->setPath($path);
+            $property = $reflection->hasProperty($member->name) ? $reflection->getProperty($member->name) : null;
 
-                throw $e;
+            if (!$property || ($constructor && !$property->isPromoted())) {
+                // a parameter that is not promoted reaches the instance through the constructor only
+                continue;
             }
 
-            if (\array_key_exists($member->name, $values) && !isset($envValues[$member->name])) {
-                $properties[$member->name] = $values[$member->name];
-            } elseif (!isset($envValues[$member->name]) && $member->hasDefault) {
-                $properties[$member->name] = $member->default;
+            if (isset($unknown[$member->name])) {
+                $messages[$member->name] = $unknown[$member->name]->message;
+
+                if (!$constructor) {
+                    unset($object->{$member->name});
+                }
+            } elseif (\array_key_exists($member->name, $values)) {
+                $property->setValue($object, $values[$member->name]);
+            } elseif ($member->hasDefault) {
+                $property->setValue($object, $member->default);
             }
         }
 
-        $instance = $reflection->newLazyGhost(static function () use ($message): never {
-            throw new \LogicException($message);
-        });
-
-        foreach ($properties as $name => $value) {
-            $reflection->getProperty($name)->setRawValueWithoutLazyInitialization($instance, $value);
+        foreach ($reflection->getProperties() as $property) {
+            if (!$property->isStatic() && !isset($messages[$property->name]) && !$property->isInitialized($object)) {
+                $messages[$property->name] = \sprintf('The property "%s::$%s" is set by the constructor, which runs only once the container runs, as the configuration of "%s" holds env vars whose values are unknown while the container is compiled.', $class, $property->name, $path);
+            }
         }
 
-        return $instance;
+        return [$object, $messages];
+    }
+
+    /**
+     * Explains an error thrown when reading a property that an instance created by hydrate() knows only once the container runs.
+     *
+     * @internal
+     */
+    public static function describeUnknownRead(\Error $error): ?string
+    {
+        if (!self::$instances || !preg_match('/^Typed property (.+)::\$(\w+) must not be accessed before initialization$/', $error->getMessage(), $matches)) {
+            return null;
+        }
+
+        foreach (self::$instances as $instance => [, , $unknown]) {
+            if (isset($unknown[$matches[2]]) && $instance instanceof $matches[1]) {
+                return $unknown[$matches[2]];
+            }
+        }
+
+        return null;
     }
 
     private static function createUnmappableTypeException(string $class, Member $member): \LogicException
