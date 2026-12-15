@@ -22,6 +22,7 @@ use Symfony\Component\Config\Definition\Builder\NodeBuilder;
 use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\NumericNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
+use Symfony\Component\Config\Definition\Builder\VariableNodeDefinition;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\NodeInterface;
 use Symfony\Component\Config\Definition\PrototypedArrayNode;
@@ -40,6 +41,7 @@ use Symfony\Component\TypeInfo\Type\ObjectType;
 use Symfony\Component\TypeInfo\Type\UnionType;
 use Symfony\Component\TypeInfo\TypeContext\TypeContextFactory;
 use Symfony\Component\TypeInfo\TypeIdentifier;
+use Symfony\Component\TypeInfo\TypeMismatch;
 use Symfony\Component\TypeInfo\TypeResolver\StringTypeResolver;
 use Symfony\Component\TypeInfo\TypeResolver\TypeResolver;
 
@@ -410,6 +412,8 @@ final class ConfigClass
             });
         } elseif (self::isScalarUnion($valueType)) {
             $prototype = $node->scalarPrototype();
+        } elseif (self::isVariableUnion($valueType)) {
+            self::validateVariable($node->variablePrototype(), $type->getCollectionValueType());
         } else {
             throw new \LogicException(\sprintf('The type "%s" of the items of "%s::$%s" cannot be mapped to a configuration node.', $valueType, $class, $member?->name));
         }
@@ -446,6 +450,10 @@ final class ConfigClass
 
         if (self::isScalarUnion($type)) {
             return $children->scalarNode($key);
+        }
+
+        if (self::isVariableUnion($type)) {
+            return self::validateVariable($children->variableNode($key), $member?->type ?? $type);
         }
 
         if (!$type instanceof BuiltinType) {
@@ -945,6 +953,11 @@ final class ConfigClass
             }
         }
 
+        if (self::holdsEnv($value)) {
+            // an env var nested in the array of a variable union is known at runtime only
+            return $instantiate ? $value : self::createEnvValue($path, $class, $member);
+        }
+
         $e = new InvalidConfigurationException(\sprintf('Invalid type for path "%s". Expected "%s", but got "%s".', $path, $type, get_debug_type($value)));
         $e->setPath($path);
 
@@ -1195,6 +1208,49 @@ final class ConfigClass
         }
 
         return true;
+    }
+
+    /**
+     * Tells whether a type is a union of scalars and arrays, whose node holds the value as the configuration states it.
+     *
+     * @internal
+     */
+    public static function isVariableUnion(Type $type): bool
+    {
+        if ($type instanceof NullableType) {
+            $type = $type->getWrappedType();
+        }
+
+        if (!$type instanceof UnionType) {
+            return false;
+        }
+
+        $hasArray = false;
+        foreach ($type->getTypes() as $innerType) {
+            if ($innerType->isIdentifiedBy(TypeIdentifier::ARRAY)) {
+                $hasArray = true;
+            } elseif (!$innerType instanceof BuiltinType || !\in_array($innerType->getTypeIdentifier(), self::SCALARS, true)) {
+                return false;
+            }
+        }
+
+        return $hasArray;
+    }
+
+    /**
+     * Checks the merged value of a variable node against the type of its member, items included.
+     */
+    private static function validateVariable(VariableNodeDefinition $node, Type $type): VariableNodeDefinition
+    {
+        $node->validate()->always(static function (mixed $value) use ($type): mixed {
+            if (self::holdsEnv($value) || [] === $mismatches = $type->getMismatches($value)) {
+                return $value;
+            }
+
+            throw new \InvalidArgumentException(implode(' ', array_map(static fn (TypeMismatch $m): string => \sprintf('Expected "%s"%s, but got %s.', $m->expectedType, '' === $m->path ? '' : ' at "'.$m->path.'"', null === $m->actualType ? 'nothing' : '"'.$m->actualType.'"'), $mismatches)));
+        })->end();
+
+        return $node;
     }
 
     /**
@@ -1877,9 +1933,12 @@ final class ConfigClass
     private static function createUnmappableTypeException(string $class, Member $member): \LogicException
     {
         $type = $member->type instanceof NullableType ? $member->type->getWrappedType() : $member->type;
-        $hint = $type instanceof UnionType && array_filter($type->getTypes(), static fn (Type $t) => $t instanceof ObjectType)
-            ? ' Map a key to each class of the union with #[Node(types: [...])].'
-            : '';
+        $classes = $type instanceof UnionType ? array_filter($type->getTypes(), static fn (Type $t) => $t instanceof ObjectType && !$t instanceof EnumType) : [];
+        $hint = match (true) {
+            1 === \count($classes) => ' Type the member with the class alone, and let the class accept the scalar with #[Node(acceptAndWrap: [...], wrapKey: ...)].',
+            [] !== $classes => ' Map a key to each class of the union with #[Node(types: [...])].',
+            default => '',
+        };
 
         return new \LogicException(\sprintf('The type "%s" of "%s::$%s" cannot be mapped to a configuration node.', $member->type, $class, $member->name).$hint);
     }

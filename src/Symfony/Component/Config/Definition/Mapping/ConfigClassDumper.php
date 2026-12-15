@@ -285,6 +285,14 @@ final class ConfigClassDumper
         } elseif ($type instanceof CollectionType) {
             $types = ['array', ...$wrapped, ...($wrapped ? [$param] : [])];
             $docs = [self::describeCollection($member, $type, $member->refinement, $name), ...\array_slice($types, 1)];
+        } elseif (ConfigClass::isVariableUnion($type)) {
+            $types = [...array_map(static fn (Type $t): string => match (true) {
+                $t->isIdentifiedBy(TypeIdentifier::ARRAY) => 'array',
+                $t->isIdentifiedBy(TypeIdentifier::TRUE, TypeIdentifier::FALSE) => 'bool',
+                default => (string) $t,
+            }, $type->getTypes()), $param];
+            // the PHPDoc tells the items of the arrays, when the member types them
+            $docs = [...array_map(static fn (Type $t): string => (string) $t, $type->getTypes()), $param];
         } else {
             $types = [$param];
             foreach ($type instanceof UnionType ? $type->getTypes() : [$type] as $scalar) {
