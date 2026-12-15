@@ -93,6 +93,16 @@ class WebhookBundleTest extends TestCase
         $this->assertSame('sha256='.hash_hmac('sha256', 'the-eventthe-id{"foo":"bar"}', 'the-secret'), $headers['webhook-signature']);
     }
 
+    public function testTheTimestampToleranceCannotComeFromAnEnvVar()
+    {
+        $kernel = new TestWebhookKernel('env_tolerance', true, $this->varDir);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('The value of "webhook.timestamp_tolerance" is an env var');
+
+        $kernel->boot();
+    }
+
     public function testNothingIsRegisteredWhenDisabled()
     {
         $container = new ContainerBuilder();
@@ -205,6 +215,9 @@ class TestWebhookKernel extends AbstractKernel
                 ->set('test.service_container', \stdClass::class)
                 ->alias('test.webhook.traceable_transport', 'webhook.transport.traceable')->public()
             ;
+        } elseif ('env_tolerance' === $this->environment) {
+            $container->extension('webhook', ['timestamp_tolerance' => '%env(int:WEBHOOK_TOLERANCE)%']);
+            $container->services()->alias('test.webhook.request_parser', 'webhook.request_parser')->public();
         } else {
             $container->extension('webhook', [
                 'routing' => [

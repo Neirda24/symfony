@@ -192,6 +192,27 @@ class ConfigClassTest extends TestCase
         $config->timeout;
     }
 
+    public function testTheLazyInstanceThrowsOnceComparedClonedOrAskedWhetherAMemberIsSet()
+    {
+        BaseNode::setPlaceholderUniquePrefix('env_123');
+
+        $config = $this->process(EnvConfig::class, [['timeout' => 'env_123_TIMEOUT']]);
+        $operations = [
+            'comparing' => static fn () => $config == new EnvConfig(),
+            'cloning' => static fn () => clone $config,
+            'asking whether the member is set' => static fn () => (new \ReflectionProperty($config, 'timeout'))->isInitialized($config),
+        ];
+
+        foreach ($operations as $operation => $operate) {
+            try {
+                $operate();
+                self::fail(\sprintf('The lazy instance does not throw when %s.', $operation));
+            } catch (\LogicException $e) {
+                self::assertStringContainsString('The value of "acme.timeout" is an env var', $e->getMessage(), $operation);
+            }
+        }
+    }
+
     public function testEnvVarsInValueObjectsThrowWhenRead()
     {
         BaseNode::setPlaceholderUniquePrefix('env_123');

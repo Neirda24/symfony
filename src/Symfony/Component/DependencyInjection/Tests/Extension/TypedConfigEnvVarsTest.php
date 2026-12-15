@@ -1,0 +1,200 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\Component\DependencyInjection\Tests\Extension;
+
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\Exception\InvalidTypeException;
+use Symfony\Component\DependencyInjection\Compiler\ValidateEnvPlaceholdersPass;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
+use Symfony\Component\DependencyInjection\Extension\AbstractExtension;
+use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\LimitsConfig;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\WindowConfig;
+
+/**
+ * What a bundle does with the members of its configuration object when env vars give them.
+ */
+class TypedConfigEnvVarsTest extends TestCase
+{
+    public function testBranchingOnAMemberThatAnEnvVarGivesFailsTheBuild()
+    {
+        $container = $this->createContainer(new LimitsExtension(static function (LimitsConfig $config, ContainerConfigurator $container): void {
+            if ($config->enabled) {
+                $container->services()->set('limiter', \stdClass::class);
+            }
+        }), ['enabled' => '%env(bool:LIMITS_ENABLED)%']);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('The value of "limits.enabled" is an env var, which the member "'.LimitsConfig::class.'::$enabled" of type "bool" cannot hold while the container is compiled.');
+
+        $container->compile();
+    }
+
+    public function testForwardingAnIntThatAnEnvVarGivesToAServiceFailsTheBuild()
+    {
+        $container = $this->createContainer(new LimitsExtension(static function (LimitsConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('client', TimeoutClient::class)->public()->args([$config->timeout]);
+        }), ['timeout' => '%env(int:LIMITS_TIMEOUT)%']);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('The value of "limits.timeout" is an env var');
+
+        $container->compile();
+    }
+
+    public function testTheConfigServiceHoldsTheValuesOfEnvVarsWithTheirTypes()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['timeout' => '%env(int:LIMITS_TIMEOUT)%', 'max' => '%env(int:LIMITS_MAX)%']);
+        $container->setAlias('limits', LimitsConfig::class)->setPublic(true);
+        $container->compile();
+
+        $limits = $this->getFromDumpedContainer($container, 'limits', ['LIMITS_TIMEOUT' => '5', 'LIMITS_MAX' => '20']);
+
+        self::assertSame(5, $limits->timeout);
+        self::assertSame(20, $limits->max);
+    }
+
+    public function testARuleBetweenKnownMembersFailsTheBuild()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['min' => 5, 'max' => 1]);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('Invalid configuration for path "limits": The minimum 5 exceeds the maximum 1.');
+
+        $container->compile();
+    }
+
+    public function testARuleBetweenKnownMembersIsSkippedOnceAnotherMemberComesFromAnEnvVar()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['min' => 5, 'max' => 1, 'timeout' => '%env(int:LIMITS_TIMEOUT)%']);
+
+        // the lazy instance skips the constructor, and the rule with it, although the rule reads no env var
+        $container->compile();
+
+        $this->addToAssertionCount(1);
+    }
+
+    public function testARuleOnAMemberThatAnEnvVarGivesRunsWhenTheContainerCreatesTheConfigService()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['min' => 5, 'max' => '%env(int:LIMITS_MAX)%']);
+        $container->setAlias('limits', LimitsConfig::class)->setPublic(true);
+        $container->compile();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The minimum 5 exceeds the maximum 1.');
+
+        $this->getFromDumpedContainer($container, 'limits', ['LIMITS_MAX' => '1']);
+    }
+
+    public function testTheEnvPlaceholdersPassChecksTheProcessedArray()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['timeout' => '%env(bool:LIMITS_TIMEOUT)%']);
+
+        $this->expectException(InvalidTypeException::class);
+        $this->expectExceptionMessage('Invalid type for path "limits.timeout". Expected "int", but got "bool".');
+
+        $container->compile();
+    }
+
+    public function testDebugConfigReadsTheEnvVarsOfTheProcessedArray()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['timeout' => '%env(int:LIMITS_TIMEOUT)%']);
+        $container->compile();
+
+        $passes = array_filter($container->getCompilerPassConfig()->getPasses(), static fn (object $pass): bool => $pass instanceof ValidateEnvPlaceholdersPass);
+        $config = reset($passes)->getExtensionConfig()['limits'];
+
+        self::assertSame('%env(int:LIMITS_TIMEOUT)%', $container->resolveEnvPlaceholders($config['timeout'], '%%env(%s)%%'));
+    }
+
+    public function testAMemberThatTheConstructorComputesFromAnEnvVarFailsTheBuildEvenForTheConfigService()
+    {
+        $container = $this->createContainer(new WindowExtension(), ['seconds' => '%env(int:WINDOW_SECONDS)%']);
+        $container->setAlias('window', WindowConfig::class)->setPublic(true);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('The value of "window.seconds" is an env var');
+
+        $container->compile();
+    }
+
+    private function createContainer(AbstractExtension $extension, array $config): ContainerBuilder
+    {
+        $container = new ContainerBuilder();
+        $container->registerExtension($extension);
+        $container->loadFromExtension($extension->getAlias(), $config);
+
+        return $container;
+    }
+
+    private function getFromDumpedContainer(ContainerBuilder $container, string $id, array $env): object
+    {
+        $class = 'TypedConfigEnvVarsTest_'.$this->name();
+        eval('?>'.(new PhpDumper($container))->dump(['class' => $class]));
+
+        $_ENV += $env;
+        try {
+            return (new $class())->get($id);
+        } finally {
+            foreach ($env as $name => $value) {
+                unset($_ENV[$name]);
+            }
+        }
+    }
+}
+
+final class LimitsExtension extends AbstractExtension implements TypedConfigExtensionInterface
+{
+    public function __construct(
+        private readonly ?\Closure $load = null,
+    ) {
+    }
+
+    public function loadConfig(LimitsConfig $config, ContainerConfigurator $container, ContainerBuilder $builder): void
+    {
+        $this->load?->__invoke($config, $container, $builder);
+    }
+
+    public function getAlias(): string
+    {
+        return 'limits';
+    }
+}
+
+final class WindowExtension extends AbstractExtension implements TypedConfigExtensionInterface
+{
+    public function __construct(
+        private readonly ?\Closure $load = null,
+    ) {
+    }
+
+    public function loadConfig(WindowConfig $config, ContainerConfigurator $container, ContainerBuilder $builder): void
+    {
+        $this->load?->__invoke($config, $container, $builder);
+    }
+
+    public function getAlias(): string
+    {
+        return 'window';
+    }
+}
+
+final class TimeoutClient
+{
+    public function __construct(
+        public readonly int $timeout,
+    ) {
+    }
+}
