@@ -14,7 +14,9 @@ namespace Symfony\Component\HttpKernel\Tests\EventListener;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\EventListener\RouterListener;
 use Symfony\Component\HttpKernel\EventListener\RouteVariantListener;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -147,6 +149,42 @@ class RouteVariantListenerTest extends TestCase
         $this->handle($routes, '/products/42');
     }
 
+    public function testResponseVariesOnWhatTheChoiceDependsOn()
+    {
+        $routes = $this->createRoutes([
+            'product' => ['_controller' => 'public', 'variant' => ['formats' => ['json', 'html']]],
+            'product_v2' => ['_controller' => 'v2', 'variant' => ['headers' => ['X-Api-Version' => '^2$', 'X-Tenant, X-Region']]],
+            'product_admin' => ['_controller' => 'admin', 'variant' => ['is_granted' => 'ROLE_ADMIN']],
+        ]);
+        $listener = new RouteVariantListener(static fn () => false);
+
+        $request = $this->handle($routes, '/products/42', ['HTTP_ACCEPT' => 'application/json'], listener: $listener);
+        $response = new Response();
+        $response->setVary('Accept-Encoding');
+        $response->setPublic();
+        $listener->onKernelResponse(new ResponseEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST, $response));
+
+        $this->assertSame('public', $request->attributes->get('_controller'));
+        $this->assertSame(['Accept-Encoding', 'Accept', 'X-Api-Version', 'X-Tenant', 'X-Region'], $response->getVary());
+        $this->assertTrue($response->headers->hasCacheControlDirective('private'));
+        $this->assertFalse($response->headers->hasCacheControlDirective('public'));
+    }
+
+    public function testResponseOfAnotherRouteDoesNotVary()
+    {
+        $routes = new RouteCollection();
+        $routes->add('product', new Route('/products/{id}', ['_controller' => 'any']));
+        $listener = new RouteVariantListener();
+
+        $request = $this->handle($routes, '/products/42', listener: $listener);
+        $response = new Response();
+        $response->setPublic();
+        $listener->onKernelResponse(new ResponseEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST, $response));
+
+        $this->assertSame([], $response->getVary());
+        $this->assertTrue($response->headers->hasCacheControlDirective('public'));
+    }
+
     public function testRoutesWithoutVariantsAreLeftAlone()
     {
         $routes = new RouteCollection();
@@ -173,7 +211,7 @@ class RouteVariantListenerTest extends TestCase
         return $routes;
     }
 
-    private function handle(RouteCollection $routes, string $uri, array $server = [], string $method = 'GET', ?\Closure $isGranted = null): Request
+    private function handle(RouteCollection $routes, string $uri, array $server = [], string $method = 'GET', ?\Closure $isGranted = null, ?RouteVariantListener $listener = null): Request
     {
         $request = Request::create($uri, $method, server: $server);
         $requestStack = new RequestStack();
@@ -181,7 +219,7 @@ class RouteVariantListenerTest extends TestCase
         $kernel = $this->createStub(HttpKernelInterface::class);
 
         (new RouterListener(new UrlMatcher(RouteVariants::group($routes), new RequestContext()), $requestStack))->onKernelRequest(new RequestEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST));
-        (new RouteVariantListener($isGranted))->onKernelRequest(new RequestEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST));
+        ($listener ?? new RouteVariantListener($isGranted))->onKernelRequest(new RequestEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST));
 
         return $request;
     }
