@@ -69,15 +69,22 @@ final class ConfigClass
     private static ?\WeakMap $instances = null;
 
     /**
+     * @var (\Closure(string): mixed)|null Resolves the parameters that a default of the tree names, while hydrate() runs
+     */
+    private static ?\Closure $parameterResolver = null;
+
+    /**
      * @var array<class-string, true>
      */
     private array $classesBeingConfigured = [];
 
     /**
      * @param class-string<T> $class
+     * @param bool            $canBeDisabled Whether the root node can be disabled, which makes hydrate() return null
      */
     public function __construct(
         private readonly string $class,
+        private readonly bool $canBeDisabled = false,
     ) {
     }
 
@@ -106,8 +113,8 @@ final class ConfigClass
             throw new \LogicException(\sprintf('The first parameter of "%s::loadConfig()" must be typed with the configuration class.', $subject::class));
         }
 
-        // a bundle without configuration asks only for the objects that load services
-        return \in_array($type->getName(), [ContainerConfigurator::class, ContainerBuilder::class], true) ? null : new self($type->getName());
+        // a bundle without configuration asks only for the objects that load services, and a nullable one can be disabled
+        return \in_array($type->getName(), [ContainerConfigurator::class, ContainerBuilder::class], true) ? null : new self($type->getName(), $type->allowsNull());
     }
 
     /**
@@ -145,21 +152,38 @@ final class ConfigClass
      */
     public function configure(ArrayNodeDefinition $node): void
     {
-        $this->configureClass($node, $this->class, null, true);
+        if ($this->canBeDisabled) {
+            $node->canBeDisabled();
+        }
+
+        $this->configureClass($node, $this->class, null, !$this->canBeDisabled, toggled: $this->canBeDisabled);
     }
 
     /**
      * Creates an instance of the class from a processed configuration; an instance whose members env vars give is created without its constructor, and leaves them uninitialized.
      *
-     * @param string $path The path of the processed configuration, for error messages
+     * @param string                         $path              The path of the processed configuration, for error messages
+     * @param (\Closure(string): mixed)|null $resolveParameters Resolves the parameters that a default of the tree names, for the members that cannot hold the string naming them
      *
-     * @return T
+     * @return T|null Null when the root node is disabled
      *
      * @throws InvalidConfigurationException when the configuration cannot fill the class
      */
-    public function hydrate(array $config, string $path = ''): object
+    public function hydrate(array $config, string $path = '', ?\Closure $resolveParameters = null): ?object
     {
-        $object = self::hydrateClass($this->class, $config, $path);
+        if ($this->canBeDisabled && false === ($config['enabled'] ?? true)) {
+            return null;
+        }
+
+        $previous = self::$parameterResolver;
+        self::$parameterResolver = $resolveParameters;
+
+        try {
+            $object = self::hydrateClass($this->class, $config, $path);
+        } finally {
+            self::$parameterResolver = $previous;
+        }
+
         self::trackRoot($object, \WeakReference::create($object), []);
 
         return $object;
@@ -170,8 +194,12 @@ final class ConfigClass
      *
      * @param \Closure(class-string, array<array-key, mixed>, bool, array{class-string, string}|null, list<array{string, array<string, mixed>}>): object $instantiate Receives the class, the values by member name or the arguments by position, whether they are arguments rather than properties, the static method that creates the object instead of its constructor, and the #[Validate] methods to call once the object is created, with their arguments by name, as env vars give some of them
      */
-    public function map(array $config, \Closure $instantiate, string $path = ''): object
+    public function map(array $config, \Closure $instantiate, string $path = ''): ?object
     {
+        if ($this->canBeDisabled && false === ($config['enabled'] ?? true)) {
+            return null;
+        }
+
         return self::hydrateClass($this->class, $config, $path, $instantiate);
     }
 
@@ -228,11 +256,10 @@ final class ConfigClass
 
     private function appendMember(ArrayNodeDefinition $parent, string $class, Member $member, ?object $defaults, bool $requirable): void
     {
-        [$hasDefault, $default] = null !== $defaults ? self::readMember($defaults, $member) : [false, null];
+        [$hasDefault, $default] = self::getDefault($member, $defaults);
 
-        if (!$hasDefault) {
-            $hasDefault = $member->hasDefault;
-            $default = $member->default;
+        if (self::hasNodeDefault($member) && self::isSection($member)) {
+            throw new \LogicException(\sprintf('The "default" option of "%s::$%s" describes a leaf or a collection: a section takes the defaults of its class, and #[Node(enabledByDefault: ...)] when it can be disabled.', $class, $member->name));
         }
 
         if (null !== $member->node?->definition) {
@@ -262,15 +289,17 @@ final class ConfigClass
                 } elseif ($requirable) {
                     $node->isRequired();
                 }
-            } elseif ($hasDefault && null === $default) {
-                // the members are checked when the section is enabled, as a disabled section is finalized with its defaults
-                $node->canBeEnabled();
-                $this->configureClass($node, $objectClass, null, false, toggled: true);
-            } elseif ($default instanceof $objectClass) {
-                $node->canBeDisabled();
-                $this->configureClass($node, $objectClass, $default, false, toggled: true);
             } else {
-                throw new \LogicException(\sprintf('The nullable member "%s::$%s" must default to null, to be disabled by default, or to an instance, to be enabled by default.', $class, $member->name));
+                $enabled = match (true) {
+                    null !== $member->node?->enabledByDefault => self::resolveEnabledByDefault($member->node->enabledByDefault, $class, $member->name),
+                    $hasDefault && null === $default => false,
+                    $default instanceof $objectClass => true,
+                    default => throw new \LogicException(\sprintf('The nullable member "%s::$%s" must default to null, to be disabled by default, or to an instance, to be enabled by default, or declare #[Node(enabledByDefault: ...)].', $class, $member->name)),
+                };
+
+                // the members are checked when the section is enabled, as a disabled section is finalized with its defaults
+                $enabled ? $node->canBeDisabled() : $node->canBeEnabled();
+                $this->configureClass($node, $objectClass, $default instanceof $objectClass ? $default : null, false, toggled: true);
             }
 
             self::applyNodeAttribute($node, $member, $class);
@@ -292,6 +321,40 @@ final class ConfigClass
         }
 
         self::applyNodeAttribute($node, $member, $class);
+    }
+
+    /**
+     * Returns the default of a member in the tree: the one of its node, else the one of the object holding it, else the one of its class.
+     *
+     * @return array{bool, mixed}
+     */
+    private static function getDefault(Member $member, ?object $defaults): array
+    {
+        // a PHP default cannot name a parameter
+        if (self::hasNodeDefault($member)) {
+            return [true, $member->node->default];
+        }
+
+        [$hasDefault, $default] = null !== $defaults ? self::readMember($defaults, $member) : [false, null];
+
+        return $hasDefault ? [true, $default] : [$member->hasDefault, $member->default];
+    }
+
+    private static function hasNodeDefault(Member $member): bool
+    {
+        return null !== $member->node && NotSet::Value !== $member->node->default;
+    }
+
+    private static function resolveEnabledByDefault(bool|string|array|\Closure $enabledByDefault, string $class, string $memberName): bool
+    {
+        if (\is_bool($enabledByDefault)) {
+            return $enabledByDefault;
+        }
+
+        $subject = \sprintf('%s::$%s', $class, $memberName);
+        $enabled = self::resolveHook($enabledByDefault, $class, $subject)[0]();
+
+        return \is_bool($enabled) ? $enabled : throw new \LogicException(\sprintf('The "enabledByDefault" hook of "%s" must return a bool, "%s" returned.', $subject, get_debug_type($enabled)));
     }
 
     /**
@@ -447,6 +510,14 @@ final class ConfigClass
             $node->setDeprecated(...$deprecated);
         }
 
+        if (!$attribute->deepMerging) {
+            if (!$node instanceof ArrayNodeDefinition) {
+                throw new \LogicException(\sprintf('Only a list, a map or a class can merge several configurations, but "%s::$%s" is of type "%s".', $class, $member->name, $member->type));
+            }
+
+            $node->performNoDeepMerging();
+        }
+
         if ($attribute->acceptAndWrap) {
             if (!$node instanceof ArrayNodeDefinition) {
                 throw new \LogicException(\sprintf('Only a list, a map or a class can accept and wrap other types, but "%s::$%s" is of type "%s".', $class, $member->name, $member->type));
@@ -505,14 +576,16 @@ final class ConfigClass
             return;
         }
 
-        foreach (['name', 'singular', 'keyAttribute', 'min', 'max', 'definition', 'values', 'listOf', 'mapOf', 'types', 'typeKey', 'factory'] as $option) {
+        foreach (['name', 'singular', 'keyAttribute', 'min', 'max', 'definition', 'values', 'listOf', 'mapOf', 'types', 'typeKey', 'factory', 'enabledByDefault'] as $option) {
             if (null !== $attribute->$option) {
                 throw new \LogicException(\sprintf('The "%s" option of the #[Node] attribute of the class "%s" describes a member: declare it on the members of this type.', $option, $class));
             }
         }
 
-        if ($attribute->cannotBeEmpty) {
-            throw new \LogicException(\sprintf('The "cannotBeEmpty" option of the #[Node] attribute of the class "%s" describes a member: declare it on the members of this type.', $class));
+        foreach (['cannotBeEmpty' => $attribute->cannotBeEmpty, 'default' => NotSet::Value !== $attribute->default] as $option => $declared) {
+            if ($declared) {
+                throw new \LogicException(\sprintf('The "%s" option of the #[Node] attribute of the class "%s" describes a member: declare it on the members of this type.', $option, $class));
+            }
         }
 
         self::applyNodeAttribute($node, new Member('', '', Type::object($class), false, null, $attribute), $class);
@@ -835,6 +908,18 @@ final class ConfigClass
             return $value;
         }
 
+        // only a default of the tree can still name a parameter, as MergeExtensionConfigurationPass resolves the values of the user
+        if (\is_string($value) && str_contains($value, '%')) {
+            if ($instantiate) {
+                // the container resolves it in the definition
+                return $value;
+            }
+
+            if (self::$parameterResolver && $value !== $resolved = (self::$parameterResolver)($value)) {
+                return self::hydrateValue($type, $resolved, $path, $class, $member, $keyAttribute);
+            }
+        }
+
         $e = new InvalidConfigurationException(\sprintf('Invalid type for path "%s". Expected "%s", but got "%s".', $path, $type, get_debug_type($value)));
         $e->setPath($path);
 
@@ -893,13 +978,7 @@ final class ConfigClass
                 throw new InvalidConfigurationException(\sprintf('The object of type "%s" cannot be turned into a configuration, as its member "$%s" cannot be read.', $object::class, $member->name));
             }
 
-            [$hasDefault, $default] = null !== $defaults ? self::readMember($defaults, $member) : [false, null];
-
-            if (!$hasDefault) {
-                $hasDefault = $member->hasDefault;
-                $default = $member->default;
-            }
-
+            [$hasDefault, $default] = self::getDefault($member, $defaults);
             $child = $children[$member->key] ?? null;
             $exported = self::exportMember($member, $value, $default, $child, true);
 
@@ -976,7 +1055,17 @@ final class ConfigClass
         }
 
         // enabling a section that is enabled by default is no statement of the object
-        return $nullable && (!$sparse || null === $default) ? ['enabled' => true] + $array : $array;
+        return $nullable && (!$sparse || !self::isEnabledByDefault($default, $section)) ? ['enabled' => true] + $array : $array;
+    }
+
+    /**
+     * Tells whether a nullable section is enabled when no configuration sets it, as its node says, or else as its default does.
+     */
+    private static function isEnabledByDefault(mixed $default, ?NodeInterface $node): bool
+    {
+        $enabled = $node instanceof ArrayNode ? $node->getChildren()['enabled'] ?? null : null;
+
+        return $enabled?->hasDefaultValue() ? true === $enabled->getDefaultValue() : null !== $default;
     }
 
     /**
@@ -1023,7 +1112,7 @@ final class ConfigClass
     {
         if (self::isSection($member)) {
             // the members of a section are compared one by one, and a section enabled by default is enabled by no statement
-            return null === $value ? null === $default : [] === $exported;
+            return null === $value ? !self::isEnabledByDefault($default, $node) : [] === $exported;
         }
 
         if (!self::same($value, $default)) {

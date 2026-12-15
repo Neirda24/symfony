@@ -70,7 +70,8 @@ trait ExtensionTrait
         $arguments = [];
 
         if ($configClass = ConfigClass::ofSubject($subject)) {
-            $arguments[] = $instance = $configClass->hydrate($config, $this->getAlias());
+            // MergeExtensionConfigurationPass resolves the parameters of the user's values, not those that the defaults of the tree name
+            $arguments[] = $instance = $configClass->hydrate($config, $this->getAlias(), $container->getParameterBag()->resolveValue(...));
             ConfigServices::register($configClass, $config, $container, $this->getAlias(), instance: $instance);
             array_shift($parameters);
         }

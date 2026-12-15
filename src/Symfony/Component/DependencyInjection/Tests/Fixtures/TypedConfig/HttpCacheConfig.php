@@ -1,0 +1,26 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig;
+
+use Symfony\Component\Config\Definition\Attribute\Node;
+use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
+
+#[AsConfigService]
+final class HttpCacheConfig
+{
+    public function __construct(
+        #[Node(default: '%kernel.debug%')]
+        public readonly bool $debug,
+        public readonly int $defaultTtl = 0,
+    ) {
+    }
+}

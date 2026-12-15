@@ -11,7 +11,9 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Kernel;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
@@ -19,7 +21,9 @@ use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterfac
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\BundleExtension;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TransportConfig;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\HttpCacheConfig;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\PoolConfig;
 
 class AbstractBundleTest extends TestCase
@@ -131,6 +135,64 @@ class AbstractBundleTest extends TestCase
         $this->assertEquals(new \DateInterval('PT30S'), $config->idleTimeout);
     }
 
+    #[DataProvider('provideDebug')]
+    public function testATreeDefaultNamingAParameterIsResolvedBeforeHydration(bool $debug)
+    {
+        $bundle = new HttpCacheBundle();
+        $container = $this->createContainer($bundle, ['kernel.debug' => $debug]);
+        $container->loadFromExtension('http_cache', []);
+        $container->setAlias('http_cache_config', HttpCacheConfig::class)->setPublic(true);
+        $container->compile();
+
+        $this->assertSame($debug, $bundle->config->debug);
+        // the definition of the config service keeps the parameter, which the container resolves
+        $this->assertSame($debug, $container->get('http_cache_config')->debug);
+    }
+
+    public static function provideDebug(): iterable
+    {
+        yield [true];
+        yield [false];
+    }
+
+    public function testTheUserOverridesATreeDefaultNamingAParameter()
+    {
+        $bundle = new HttpCacheBundle();
+        $container = $this->createContainer($bundle, ['kernel.debug' => true, 'app.ttl' => 60]);
+        $container->loadFromExtension('http_cache', ['debug' => false, 'default_ttl' => '%app.ttl%']);
+        $container->compile();
+
+        $this->assertEquals(new HttpCacheConfig(false, 60), $bundle->config);
+    }
+
+    public function testANullableConfigurationLetsTheBundleBeDisabled()
+    {
+        $bundle = new ToggledPoolBundle();
+        $container = $this->createContainer($bundle);
+        $container->loadFromExtension('toggled_pool', ['enabled' => false]);
+        (new MergeExtensionConfigurationPass())->process($container);
+
+        $this->assertTrue($bundle->loaded);
+        $this->assertNull($bundle->config);
+        $this->assertFalse($container->hasDefinition(PoolConfig::class));
+
+        // an auto-registered bundle is loaded with an empty configuration, which enables it
+        $bundle = new ToggledPoolBundle();
+        $container = $this->createContainer($bundle);
+        (new MergeExtensionConfigurationPass(['toggled_pool']))->process($container);
+
+        $this->assertEquals(new PoolConfig(), $bundle->config);
+        $this->assertTrue($container->hasDefinition(PoolConfig::class));
+    }
+
+    private function createContainer(AbstractBundle $bundle, array $parameters = []): ContainerBuilder
+    {
+        $container = new ContainerBuilder(new EnvPlaceholderParameterBag(['kernel.environment' => 'test'] + $parameters));
+        $container->registerExtension($bundle->getContainerExtension());
+
+        return $container;
+    }
+
     public function testBuildHook()
     {
         $bundle = new BuildBundle();
@@ -178,6 +240,28 @@ class PoolBundle extends AbstractBundle implements TypedConfigExtensionInterface
 
     public function loadConfig(PoolConfig $config): void
     {
+        $this->config = $config;
+    }
+}
+
+class HttpCacheBundle extends AbstractBundle implements TypedConfigExtensionInterface
+{
+    public ?HttpCacheConfig $config = null;
+
+    public function loadConfig(HttpCacheConfig $config): void
+    {
+        $this->config = $config;
+    }
+}
+
+class ToggledPoolBundle extends AbstractBundle implements TypedConfigExtensionInterface
+{
+    public bool $loaded = false;
+    public ?PoolConfig $config = null;
+
+    public function loadConfig(?PoolConfig $config, ContainerBuilder $container): void
+    {
+        $this->loaded = true;
         $this->config = $config;
     }
 }

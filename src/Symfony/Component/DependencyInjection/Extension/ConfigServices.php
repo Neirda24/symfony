@@ -70,13 +70,18 @@ final class ConfigServices
             return new Reference($class);
         };
 
+        // a disabled root registers nothing
+        if (null === $definition = $configClass->map($config, self::createDefinition(...), $path)) {
+            return;
+        }
+
         // one hidden service holds the root, so that every config_value() of the tree reads the same instance; it is removed when unused
-        if (($root = $register($configClass->map($config, self::createDefinition(...), $path), $registerRoot)) instanceof Definition) {
+        if (($root = $register($definition, $registerRoot)) instanceof Definition) {
             $container->setDefinition('.config.'.$path, $root);
             $root = '.config.'.$path;
         }
 
-        if ($instance) {
+        if (null !== $instance) {
             self::$roots ??= new \WeakMap();
             self::$roots[$instance] = (string) $root;
         }

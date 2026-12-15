@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\Config\Definition\Attribute;
 
+use Symfony\Component\Config\Definition\Mapping\NotSet;
+
 /**
  * Describes the configuration node that a member of a configuration class, or the class itself wherever it is used, maps to.
  */
@@ -36,6 +38,9 @@ final class Node
      * @param string|array{class-string, string}|\Closure|null           $normalize             A hook that rewrites, before the node normalizes them, the values that its parameter accepts
      * @param string|array{class-string, string}|\Closure|null           $configure             A hook that receives the node definition once it is derived, to complete it
      * @param string|array{class-string, string}|\Closure|null           $definition            A hook that receives the key of a member and returns its node definition, instead of deriving it from the type
+     * @param mixed                                                      $default               The default of the node, instead of the one of the member; it can name parameters, resolved before hydration in a member that holds no string
+     * @param bool|string|array{class-string, string}|\Closure|null      $enabledByDefault      Whether a nullable section is enabled when no configuration sets it, or a hook that tells it when the tree is built, instead of the default of the member
+     * @param bool                                                       $deepMerging           Whether a list, a map or a class merges the values of several configurations, rather than taking the last one
      */
     public function __construct(
         public readonly ?string $name = null,
@@ -60,6 +65,9 @@ final class Node
         public readonly string|array|\Closure|null $normalize = null,
         public readonly string|array|\Closure|null $configure = null,
         public readonly string|array|\Closure|null $definition = null,
+        public readonly mixed $default = NotSet::Value,
+        public readonly bool|string|array|\Closure|null $enabledByDefault = null,
+        public readonly bool $deepMerging = true,
     ) {
     }
 }
