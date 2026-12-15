@@ -69,9 +69,9 @@ class ConfigClassValidateTest extends TestCase
         $configClass = new ConfigClass(BoundsConfig::class);
         $config = (new Processor())->process($configClass->createTreeBuilder('acme')->buildTree(), [['min' => 5, 'max' => 'env_123_MAX']]);
 
-        $checks = $configClass->map($config, static fn (string $class, array $values, bool $arguments, ?array $factory, array $checks): object => (object) $checks, 'acme');
+        $checks = $configClass->map($config, static fn (string $class, array $values, bool $arguments, ?array $factory, array $checks = []): object => (object) ($checks ?: $values), 'acme');
 
-        $this->assertEquals((object) [['checkBounds', ['min' => 5, 'max' => 'env_123_MAX']]], $checks);
+        $this->assertEquals((object) [['checkBounds', ['min' => 5, 'max' => (object) ['env_123_MAX', 'acme.max']]]], $checks);
     }
 
     public function testAValidationMethodMustBePublicAndStatic()

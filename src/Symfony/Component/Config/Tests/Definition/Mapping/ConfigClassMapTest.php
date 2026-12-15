@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\BaseNode;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\Config\Definition\Mapping\ConfigLeaf;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Dsn;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\EnvConfig;
@@ -37,7 +38,7 @@ class ConfigClassMapTest extends TestCase
 
         $config = $this->map(EnvConfig::class, [['url' => 'env_123_URL', 'timeout' => 'env_123_TIMEOUT']]);
 
-        $this->assertEquals(self::create(EnvConfig::class, ['url' => 'env_123_URL', 'timeout' => 'env_123_TIMEOUT', 'retries' => 3]), $config);
+        $this->assertEquals(self::create(EnvConfig::class, ['url' => 'env_123_URL', 'timeout' => self::create(ConfigLeaf::class, ['env_123_TIMEOUT', 'acme.timeout'], [ConfigLeaf::class, 'int']), 'retries' => 3]), $config);
     }
 
     public function testValueObjectsAreCreatedByTheirFactory()

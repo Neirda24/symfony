@@ -166,7 +166,7 @@ final class ConfigClass
     }
 
     /**
-     * Walks a processed configuration as hydrate() does, but lets env placeholders through and creates each object with $instantiate.
+     * Walks a processed configuration as hydrate() does, but lets env placeholders through and creates each object with $instantiate, as well as the call to ConfigLeaf that converts and checks a leaf an env var gives.
      *
      * @param \Closure(class-string, array<array-key, mixed>, bool, array{class-string, string}|null, list<array{string, array<string, mixed>}>): object $instantiate Receives the class, the values by member name or the arguments by position, whether they are arguments rather than properties, the static method that creates the object instead of its constructor, and the #[Validate] methods to call once the object is created, with their arguments by name, as env vars give some of them
      */
@@ -783,8 +783,11 @@ final class ConfigClass
         }
 
         if (\is_string($value) && BaseNode::isPlaceholder($value)) {
-            // the instantiated code resolves the env var with its processor, which gives the value its type
-            return $instantiate || $type->accepts($value) ? $value : self::createEnvValue($path, $class, $member);
+            if ($instantiate) {
+                return self::mapEnvLeaf($type, $value, $path, $member, $instantiate);
+            }
+
+            return $type->accepts($value) ? $value : self::createEnvValue($path, $class, $member);
         }
 
         if ($type instanceof EnumType) {
@@ -1400,10 +1403,10 @@ final class ConfigClass
 
             return [match ($class) {
                 \DateTimeZone::class => static fn (string $value) => new \DateTimeZone($value),
-                \DateInterval::class => static fn (string $value) => str_starts_with($value, 'P') ? new \DateInterval($value) : \DateInterval::createFromDateString($value),
+                \DateInterval::class => ConfigLeaf::interval(...),
                 \DateTime::class => static fn (string $value) => new \DateTime($value),
                 default => static fn (string $value) => new \DateTimeImmutable($value),
-            }, 'string', [$created, '__construct']];
+            }, 'string', \DateInterval::class === $class ? [ConfigLeaf::class, 'interval'] : [$created, '__construct']];
         } elseif (method_exists($class, 'fromString') && ($method = new \ReflectionMethod($class, 'fromString'))->isStatic() && $method->isPublic()) {
             // the convention of value objects such as Uuid or Dsn
             $closure = $method->getClosure();
@@ -1452,8 +1455,9 @@ final class ConfigClass
             // a value known while the container is compiled is checked by its factory
             self::hydrateValueObject($create, $value, $path, $class, $member);
 
-            if (\DateInterval::class === $factoryClass && \is_string($value) && !str_starts_with($value, 'P')) {
-                $method = 'createFromDateString';
+            // a known interval is created natively, so that only the intervals that env vars give call the helper
+            if (ConfigLeaf::class === $factoryClass && \is_string($value)) {
+                [$factoryClass, $method] = [\DateInterval::class, str_starts_with($value, 'P') ? '__construct' : 'createFromDateString'];
             }
         }
 
@@ -1565,6 +1569,42 @@ final class ConfigClass
                 return $value;
             })->end();
         }
+    }
+
+    /**
+     * Describes a leaf that an env var gives with $instantiate, as the call that converts it to the type of the member and replays the constraints of its node once the container runs.
+     */
+    private static function mapEnvLeaf(Type $type, string $value, string $path, Member $member, \Closure $instantiate): mixed
+    {
+        // the node and the refinement of the member constrain the member itself, the refinement of its items constrains each item
+        $isMember = $type === ($member->type instanceof NullableType ? $member->type->getWrappedType() : $member->type);
+        $node = $isMember ? $member->node : null;
+        $refinement = $isMember ? $member->refinement : $member->refinement?->items;
+        $values = $node?->values ?? $refinement?->values;
+        [$min, $max] = [$node?->min ?? $refinement?->min, $node?->max ?? $refinement?->max];
+
+        [$method, $arguments] = match (true) {
+            $type instanceof BackedEnumType => ['enum', [$value, $path, $type->getClassName()]],
+            !$type instanceof BuiltinType => [null, []],
+            default => match ($type->getTypeIdentifier()) {
+                TypeIdentifier::BOOL, TypeIdentifier::TRUE, TypeIdentifier::FALSE => ['bool', [$value, $path]],
+                TypeIdentifier::INT => ['int', [$value, $path, $min, $max, $values]],
+                TypeIdentifier::FLOAT => ['float', [$value, $path, $min, $max, $values]],
+                TypeIdentifier::STRING => ['string', [$value, $path, $node?->cannotBeEmpty || $refinement?->cannotBeEmpty, $values]],
+                default => [null, []],
+            },
+        };
+
+        while (\in_array(end($arguments), [null, false], true) && \count($arguments) > 2) {
+            array_pop($arguments);
+        }
+
+        // a string without constraints, a union or a value of mixed type is passed as the env var gives it
+        if (null === $method || ('string' === $method && 2 === \count($arguments))) {
+            return $value;
+        }
+
+        return $instantiate(ConfigLeaf::class, $arguments, true, [ConfigLeaf::class, $method]);
     }
 
     private static function createEnvValue(string $path, string $class, Member $member): EnvValue
