@@ -64,7 +64,7 @@ final class ConfigClass
     private static TypeResolver $typeResolver;
 
     /**
-     * @var \WeakMap<object, array{string, array<array-key, mixed>, array<string, string>}>|null The path and the processed configuration of each instance that hydrate() creates, and why its uninitialized properties are unknown
+     * @var \WeakMap<object, array{string, array<array-key, mixed>, array<string, string>, 3?: \WeakReference<object>, 4?: list<array-key>}>|null The path and the processed configuration of each instance that hydrate() creates, why its uninitialized properties are unknown, and its root instance with the property path from it
      */
     private static ?\WeakMap $instances = null;
 
@@ -159,7 +159,10 @@ final class ConfigClass
      */
     public function hydrate(array $config, string $path = ''): object
     {
-        return self::hydrateClass($this->class, $config, $path);
+        $object = self::hydrateClass($this->class, $config, $path);
+        self::trackRoot($object, \WeakReference::create($object), []);
+
+        return $object;
     }
 
     /**
@@ -1633,6 +1636,34 @@ final class ConfigClass
     }
 
     /**
+     * Returns the root instance that hydrate() created an instance under, and the properties and keys that lead from the root to it.
+     *
+     * @return array{object, list<array-key>}|null
+     *
+     * @internal
+     */
+    public static function getRoot(object $instance): ?array
+    {
+        $entry = isset(self::$instances[$instance]) ? self::$instances[$instance] : [];
+
+        return ($root = ($entry[3] ?? null)?->get()) ? [$root, $entry[4]] : null;
+    }
+
+    /**
+     * Tells whether a property of a configuration object holds its value while the container is compiled, rather than an env var resolved at runtime.
+     */
+    public static function knows(object $config, string $property): bool
+    {
+        if (!property_exists($config, $property)) {
+            throw new \InvalidArgumentException(\sprintf('The configuration object "%s" has no "$%s" property.', $config::class, $property));
+        }
+
+        $reflection = new \ReflectionProperty($config, $property);
+
+        return $reflection->isInitialized($config) && !self::holdsEnv($reflection->getValue($config));
+    }
+
+    /**
      * Explains an error thrown when reading a property that an instance created by hydrate() knows only once the container runs.
      *
      * @internal
@@ -1643,13 +1674,50 @@ final class ConfigClass
             return null;
         }
 
-        foreach (self::$instances as $instance => [, , $unknown]) {
+        $messages = [];
+        foreach (self::$instances as $instance => [$path, , $unknown]) {
             if (isset($unknown[$matches[2]]) && $instance instanceof $matches[1]) {
-                return $unknown[$matches[2]];
+                $messages[$path] = $unknown[$matches[2]];
             }
         }
 
-        return null;
+        // the error does not say which instance was read, so a path is named only when it is the only candidate
+        return match (\count($messages)) {
+            0 => null,
+            1 => reset($messages),
+            default => \sprintf('The property "%s::$%s" is unknown while the container is compiled in the configurations of "%s", as an env var gives it or the constructor sets it.', $matches[1], $matches[2], implode('", "', array_keys($messages))),
+        };
+    }
+
+    /**
+     * @param \WeakReference<object> $root
+     * @param list<array-key>        $propertyPath
+     */
+    private static function trackRoot(mixed $value, \WeakReference $root, array $propertyPath): void
+    {
+        if (\is_array($value)) {
+            foreach ($value as $key => $item) {
+                self::trackRoot($item, $root, [...$propertyPath, $key]);
+            }
+
+            return;
+        }
+
+        if (!\is_object($value) || !isset(self::$instances[$value]) || isset(self::$instances[$value][3])) {
+            return;
+        }
+
+        $entry = self::$instances[$value];
+        $entry[3] = $root;
+        $entry[4] = $propertyPath;
+        self::$instances[$value] = $entry;
+        $reflection = new \ReflectionObject($value);
+
+        foreach (self::getMembers($value::class) as $member) {
+            if ($reflection->hasProperty($member->name) && ($property = $reflection->getProperty($member->name))->isInitialized($value)) {
+                self::trackRoot($property->getValue($value), $root, [...$propertyPath, $member->name]);
+            }
+        }
     }
 
     private static function createUnmappableTypeException(string $class, Member $member): \LogicException

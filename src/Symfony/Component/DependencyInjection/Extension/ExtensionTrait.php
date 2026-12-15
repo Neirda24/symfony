@@ -70,8 +70,8 @@ trait ExtensionTrait
         $arguments = [];
 
         if ($configClass = ConfigClass::ofSubject($subject)) {
-            ConfigServices::register($configClass, $config, $container, $this->getAlias());
-            $arguments[] = $configClass->hydrate($config, $this->getAlias());
+            $arguments[] = $instance = $configClass->hydrate($config, $this->getAlias());
+            ConfigServices::register($configClass, $config, $container, $this->getAlias(), instance: $instance);
             array_shift($parameters);
         }
 

@@ -12,6 +12,7 @@
 namespace Symfony\Component\DependencyInjection\Tests\Extension;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Exception\InvalidTypeException;
 use Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass;
@@ -25,6 +26,7 @@ use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\LimitsConfig;
+use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\ThrottleConfig;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\WindowConfig;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\config_value;
@@ -238,6 +240,86 @@ class TypedConfigEnvVarsTest extends TestCase
         $container->compile();
     }
 
+    public function testTheConfigValuesOfAConfigurationReadOneInstance()
+    {
+        $container = $this->createContainer(new LimitsExtension(static function (LimitsConfig $config, ContainerConfigurator $container): void {
+            $services = $container->services();
+            $services->set('timeout_client', TimeoutClient::class)->public()->args([config_value($config, 'timeout')]);
+            $services->set('max_client', TimeoutClient::class)->public()->args([config_value($config, 'max')]);
+        }), ['timeout' => '%env(int:LIMITS_TIMEOUT)%', 'max' => '%env(int:LIMITS_MAX)%']);
+        $container->compile();
+
+        $dump = (new PhpDumper($container))->dump(['class' => 'TypedConfigEnvVarsTest_'.$this->name().'Dump']);
+
+        self::assertSame(1, substr_count($dump, 'new \\'.LimitsConfig::class.'('));
+        self::assertSame(1, substr_count($dump, '->checkBounds('));
+        self::assertSame(20, $this->getFromDumpedContainer($container, 'max_client', ['LIMITS_TIMEOUT' => '5', 'LIMITS_MAX' => '20'])->timeout);
+    }
+
+    public function testConfigValueOfANestedSectionRunsTheRulesOfTheRoot()
+    {
+        $container = $this->createContainer(new ThrottleExtension(static function (ThrottleConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('client', TimeoutClient::class)->public()->args([config_value($config->window, 'milliseconds')]);
+        }), ['min' => 5, 'max' => '%env(int:THROTTLE_MAX)%', 'window' => ['seconds' => '%env(int:THROTTLE_SECONDS)%']]);
+        $container->compile();
+
+        self::assertSame(3000, $this->getFromDumpedContainer($container, 'client', ['THROTTLE_MAX' => '8', 'THROTTLE_SECONDS' => '3'])->timeout);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The throttle minimum 5 exceeds the maximum 1.');
+
+        $this->getFromDumpedContainer($container, 'client', ['THROTTLE_MAX' => '1', 'THROTTLE_SECONDS' => '3'], 'Invalid');
+    }
+
+    public function testConfigValueOfAMapItemReadsThatItem()
+    {
+        $container = $this->createContainer(new ThrottleExtension(static function (ThrottleConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('client', TimeoutClient::class)->public()->args([config_value($config->pools['b'], 'timeout')]);
+        }), ['pools' => ['a' => ['timeout' => '%env(int:POOL_A)%'], 'b' => ['timeout' => '%env(int:POOL_B)%']]]);
+        $container->compile();
+
+        self::assertSame(7, $this->getFromDumpedContainer($container, 'client', ['POOL_A' => '3', 'POOL_B' => '7'])->timeout);
+    }
+
+    public function testReadingAMemberOfAMapItemDoesNotBlameAnotherItem()
+    {
+        $container = $this->createContainer(new ThrottleExtension(static function (ThrottleConfig $config): void {
+            $config->pools['b']->timeout;
+        }), ['pools' => ['a' => ['timeout' => '%env(int:POOL_A)%'], 'b' => ['timeout' => '%env(int:POOL_B)%']]]);
+
+        try {
+            $container->compile();
+            self::fail('Reading the member should fail the build.');
+        } catch (\LogicException $e) {
+            self::assertStringNotContainsString('The value of "throttle.pools.a.timeout"', $e->getMessage());
+            self::assertStringContainsString('throttle.pools.b', $e->getMessage());
+        }
+    }
+
+    public function testADeferredRuleIsNotCheckedWhenNothingReceivesTheConfiguration()
+    {
+        $container = $this->createContainer(new LimitsExtension(), ['min' => 5, 'max' => '%env(int:LIMITS_MAX)%']);
+        $container->compile();
+
+        self::assertFalse($container->has(LimitsConfig::class));
+
+        $container = $this->createContainer(new ConfigClassExtension('limits', LimitsConfig::class), ['min' => 5, 'max' => '%env(int:LIMITS_MAX)%']);
+        $container->compile();
+
+        self::assertFalse($container->has(LimitsConfig::class));
+    }
+
+    public function testABundleCanAskWhetherAMemberIsKnownWhileTheContainerIsCompiled()
+    {
+        $known = [];
+        $container = $this->createContainer(new ThrottleExtension(static function (ThrottleConfig $config) use (&$known): void {
+            $known = [ConfigClass::knows($config, 'min'), ConfigClass::knows($config, 'max'), ConfigClass::knows($config->window, 'name'), ConfigClass::knows($config->window, 'milliseconds')];
+        }), ['max' => '%env(int:THROTTLE_MAX)%', 'window' => ['name' => 'w-%env(WINDOW_NAME)%']]);
+        $container->compile();
+
+        self::assertSame([true, false, false, true], $known);
+    }
+
     private function createContainer(ExtensionInterface $extension, array $config): ContainerBuilder
     {
         $container = new ContainerBuilder();
@@ -296,6 +378,24 @@ final class WindowExtension extends AbstractExtension implements TypedConfigExte
     public function getAlias(): string
     {
         return 'window';
+    }
+}
+
+final class ThrottleExtension extends AbstractExtension implements TypedConfigExtensionInterface
+{
+    public function __construct(
+        private readonly ?\Closure $load = null,
+    ) {
+    }
+
+    public function loadConfig(ThrottleConfig $config, ContainerConfigurator $container, ContainerBuilder $builder): void
+    {
+        $this->load?->__invoke($config, $container, $builder);
+    }
+
+    public function getAlias(): string
+    {
+        return 'throttle';
     }
 }
 

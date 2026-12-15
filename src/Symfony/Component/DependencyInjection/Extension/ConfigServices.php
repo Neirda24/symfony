@@ -28,10 +28,16 @@ use Symfony\Component\DependencyInjection\Reference;
 final class ConfigServices
 {
     /**
-     * @param string $path         The path of the processed configuration, for error messages
-     * @param bool   $registerRoot Whether the root object is a service even when its class has no #[AsConfigService] attribute
+     * @var \WeakMap<object, string>|null The id of the service that holds the runtime instance of each root that loadConfig() receives
      */
-    public static function register(ConfigClass $configClass, array $config, ContainerBuilder $container, string $path, bool $registerRoot = false): void
+    private static ?\WeakMap $roots = null;
+
+    /**
+     * @param string      $path         The path of the processed configuration, for error messages
+     * @param bool        $registerRoot Whether the root object is a service even when its class has no #[AsConfigService] attribute
+     * @param object|null $instance     The instance that hydrate() created from the configuration, whose config_value() calls read the root service
+     */
+    public static function register(ConfigClass $configClass, array $config, ContainerBuilder $container, string $path, bool $registerRoot = false, ?object $instance = null): void
     {
         $registered = [];
         $register = static function (Definition $definition, bool $isService = false) use (&$register, &$registered, $container): Definition|Reference {
@@ -64,7 +70,16 @@ final class ConfigServices
             return new Reference($class);
         };
 
-        $register($configClass->map($config, self::createDefinition(...), $path), $registerRoot);
+        // one hidden service holds the root, so that every config_value() of the tree reads the same instance; it is removed when unused
+        if (($root = $register($configClass->map($config, self::createDefinition(...), $path), $registerRoot)) instanceof Definition) {
+            $container->setDefinition('.config.'.$path, $root);
+            $root = '.config.'.$path;
+        }
+
+        if ($instance) {
+            self::$roots ??= new \WeakMap();
+            self::$roots[$instance] = (string) $root;
+        }
     }
 
     /**
@@ -76,11 +91,16 @@ final class ConfigServices
             throw new InvalidArgumentException(\sprintf('The configuration object "%s" has no "$%s" property.', $config::class, $property));
         }
 
-        $reflection = new \ReflectionProperty($config, $property);
-
         // a value the dumped container can hold is passed as is, unless it holds the placeholder of an env var
-        if ($reflection->isInitialized($config) && self::isKnown($value = $reflection->getValue($config))) {
+        if (ConfigClass::knows($config, $property) && self::isKnown($value = (new \ReflectionProperty($config, $property))->getValue($config))) {
             return $value;
+        }
+
+        // the root service runs the constructors and the deferred #[Validate] methods of the whole tree, once
+        if (($root = ConfigClass::getRoot($config)) && isset(self::$roots[$root[0]])) {
+            return (new Definition())
+                ->setFactory([self::class, 'read'])
+                ->setArguments([new Reference(self::$roots[$root[0]]), [...$root[1], $property]]);
         }
 
         if (null === $source = ConfigClass::getSource($config)) {
@@ -93,6 +113,21 @@ final class ConfigServices
         return (new Definition())
             ->setFactory([new Definition(\ReflectionProperty::class, [$config::class, $property]), 'getValue'])
             ->setArguments([$instance]);
+    }
+
+    /**
+     * Reads a value of a configuration object by the properties and keys that lead to it, for the dumped container.
+     *
+     * @param list<array-key> $path
+     */
+    public static function read(object $root, array $path): mixed
+    {
+        $value = $root;
+        foreach ($path as $key) {
+            $value = \is_array($value) ? $value[$key] : (new \ReflectionProperty($value, $key))->getValue($value);
+        }
+
+        return $value;
     }
 
     private static function isKnown(mixed $value): bool
