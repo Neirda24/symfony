@@ -23,6 +23,7 @@ use Symfony\Component\DependencyInjection\Argument\TaggedIteratorArgument;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
+use Symfony\Component\DependencyInjection\Extension\ConfigServices;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
 use Symfony\Component\DependencyInjection\Loader\UndefinedExtensionHandler;
@@ -347,4 +348,12 @@ function closure(string|array|\Closure|ReferenceConfigurator|Expression $callabl
     return (new InlineServiceConfigurator(new Definition('Closure')))
         ->factory(['Closure', 'fromCallable'])
         ->args([$callable]);
+}
+
+/**
+ * Passes a property of a configuration object to a service: its value when it is known while the container is compiled, or else its value in the instance the container creates once env vars are resolved.
+ */
+function config_value(object $config, string $property): mixed
+{
+    return ConfigServices::valueOf($config, $property);
 }

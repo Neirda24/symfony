@@ -1522,6 +1522,24 @@ final class ConfigClass
     }
 
     /**
+     * Returns the path and the processed configuration that hydrate() created an instance from.
+     *
+     * @return array{string, array<array-key, mixed>}|null
+     *
+     * @internal
+     */
+    public static function getSource(object $instance): ?array
+    {
+        if (!isset(self::$instances[$instance])) {
+            return null;
+        }
+
+        [$path, $config] = self::$instances[$instance];
+
+        return [$path, $config];
+    }
+
+    /**
      * Explains an error thrown when reading a property that an instance created by hydrate() knows only once the container runs.
      *
      * @internal

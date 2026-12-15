@@ -91,7 +91,7 @@ trait ExtensionTrait
                 throw $e;
             }
 
-            throw new LogicException($message, 0, $e);
+            throw new LogicException($message.' To pass the value to a service, use the config_value() function instead of reading the property.', 0, $e);
         }
     }
 

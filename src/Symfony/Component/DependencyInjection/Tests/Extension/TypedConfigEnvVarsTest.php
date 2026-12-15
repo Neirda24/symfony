@@ -17,11 +17,14 @@ use Symfony\Component\Config\Definition\Exception\InvalidTypeException;
 use Symfony\Component\DependencyInjection\Compiler\ValidateEnvPlaceholdersPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
+use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Extension\AbstractExtension;
 use Symfony\Component\DependencyInjection\Extension\TypedConfigExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\LimitsConfig;
 use Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig\WindowConfig;
+
+use function Symfony\Component\DependencyInjection\Loader\Configurator\config_value;
 
 /**
  * What a bundle does with the members of its configuration object when env vars give them.
@@ -42,14 +45,56 @@ class TypedConfigEnvVarsTest extends TestCase
         $container->compile();
     }
 
-    public function testForwardingAnIntThatAnEnvVarGivesToAServiceFailsTheBuild()
+    public function testReadingAnIntThatAnEnvVarGivesToPassItToAServiceFailsTheBuild()
     {
         $container = $this->createContainer(new LimitsExtension(static function (LimitsConfig $config, ContainerConfigurator $container): void {
             $container->services()->set('client', TimeoutClient::class)->public()->args([$config->timeout]);
         }), ['timeout' => '%env(int:LIMITS_TIMEOUT)%']);
 
         $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('The value of "limits.timeout" is an env var');
+        $this->expectExceptionMessageMatches('/^The value of "limits\.timeout" is an env var.* To pass the value to a service, use the config_value\(\) function instead of reading the property\.$/');
+
+        $container->compile();
+    }
+
+    public function testConfigValuePassesAnIntThatAnEnvVarGivesWithItsType()
+    {
+        $container = $this->createContainer(new LimitsExtension(static function (LimitsConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('client', TimeoutClient::class)->public()->args([config_value($config, 'timeout')]);
+        }), ['timeout' => '%env(int:LIMITS_TIMEOUT)%']);
+        $container->compile();
+
+        self::assertSame(42, $this->getFromDumpedContainer($container, 'client', ['LIMITS_TIMEOUT' => '42'])->timeout);
+    }
+
+    public function testConfigValuePassesAKnownValueAsIs()
+    {
+        $container = $this->createContainer(new LimitsExtension(static function (LimitsConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('client', TimeoutClient::class)->public()->args([config_value($config, 'timeout')]);
+        }), ['timeout' => 12, 'max' => '%env(int:LIMITS_MAX)%']);
+        $container->compile();
+
+        self::assertSame(12, $container->getDefinition('client')->getArgument(0));
+    }
+
+    public function testConfigValuePassesAStringThatHoldsAnEnvVarThroughTheClass()
+    {
+        $container = $this->createContainer(new WindowExtension(static function (WindowConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('label', \ArrayObject::class)->public()->args([[$config->name, config_value($config, 'name')]]);
+        }), ['name' => 'window-%env(WINDOW_NAME)%']);
+        $container->compile();
+
+        self::assertSame(['window-eu', 'window-eu'], $this->getFromDumpedContainer($container, 'label', ['WINDOW_NAME' => 'eu'])->getArrayCopy());
+    }
+
+    public function testConfigValueRejectsAnUnknownProperty()
+    {
+        $container = $this->createContainer(new WindowExtension(static function (WindowConfig $config): void {
+            config_value($config, 'seconds');
+        }), []);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The configuration object "'.WindowConfig::class.'" has no "$seconds" property.');
 
         $container->compile();
     }
@@ -126,6 +171,16 @@ class TypedConfigEnvVarsTest extends TestCase
         $container->compile();
 
         self::assertSame(3000, $this->getFromDumpedContainer($container, 'window', ['WINDOW_SECONDS' => '3'])->milliseconds);
+    }
+
+    public function testConfigValuePassesAPropertyThatTheConstructorComputesFromAnEnvVar()
+    {
+        $container = $this->createContainer(new WindowExtension(static function (WindowConfig $config, ContainerConfigurator $container): void {
+            $container->services()->set('client', TimeoutClient::class)->public()->args([config_value($config, 'milliseconds')]);
+        }), ['seconds' => '%env(int:WINDOW_SECONDS)%']);
+        $container->compile();
+
+        self::assertSame(3000, $this->getFromDumpedContainer($container, 'client', ['WINDOW_SECONDS' => '3'])->timeout);
     }
 
     public function testReadingAPropertyThatTheConstructorComputesFromAnEnvVarFailsTheBuild()
