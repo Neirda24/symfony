@@ -614,7 +614,7 @@ class ConfigClassTest extends TestCase
         $this->assertStringContainsString('        string|ParamConfigurator|null|NotSet $dsn = NotSet::Value,', $code);
         $this->assertStringContainsString('        Mode|string|ParamConfigurator|NotSet $mode = NotSet::Value,', $code);
         $this->assertStringContainsString('        LoggerConfig|Partial|array|bool|null|NotSet $logger = NotSet::Value,', $code);
-        $this->assertStringContainsString('     * @param array<ClientConfig|Partial<ClientConfig>|array<string, mixed>>|NotSet $clients', $code);
+        $this->assertStringContainsString('     * @param array<string, ClientConfig|Partial<ClientConfig>|array<string, mixed>>|NotSet $clients', $code);
         $this->assertFalse(ConfigClassDumper::isWithMethodFresh(AcmeConfig::class));
     }
 

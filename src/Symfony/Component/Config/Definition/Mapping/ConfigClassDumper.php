@@ -14,6 +14,7 @@ namespace Symfony\Component\Config\Definition\Mapping;
 use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Loader\ParamConfigurator;
 use Symfony\Component\TypeInfo\Type;
+use Symfony\Component\TypeInfo\Type\ArrayShapeType;
 use Symfony\Component\TypeInfo\Type\BackedEnumType;
 use Symfony\Component\TypeInfo\Type\BuiltinType;
 use Symfony\Component\TypeInfo\Type\CollectionType;
@@ -38,7 +39,7 @@ final class ConfigClassDumper
         $parameters = $docs = [];
         $name = self::getNamer($class);
         foreach (ConfigClass::getMembers($class) as $member) {
-            [$type, $doc] = self::getInputType($member, $name);
+            [$type, $doc] = self::getInputType($class, $member, $name);
             $parameters[] = \sprintf("        %s \$%s = NotSet::Value,\n", $type, $member->name);
 
             if (null !== $doc) {
@@ -63,7 +64,7 @@ final class ConfigClassDumper
     }
 
     /**
-     * Tells whether the given configuration class declares the with() method that matches its members.
+     * Tells whether the given configuration class declares the with() method that matches its members, whatever its formatting.
      *
      * @param class-string $class
      */
@@ -76,7 +77,7 @@ final class ConfigClassDumper
         $method = new \ReflectionMethod($class, 'with');
         $lines = \array_slice(file($method->getFileName()), $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1);
 
-        return self::dumpWithMethod($class) === '    '.$method->getDocComment()."\n".implode('', $lines);
+        return self::normalizeCode(self::dumpWithMethod($class)) === self::normalizeCode($method->getDocComment()."\n".implode('', $lines));
     }
 
     /**
@@ -248,52 +249,83 @@ final class ConfigClassDumper
     }
 
     /**
+     * @param class-string $class
+     *
      * @return array{string, string|null} The native type that the parameter of the member accepts, and its PHPDoc type when it tells more
      */
-    private static function getInputType(Member $member, \Closure $name): array
+    private static function getInputType(string $class, Member $member, \Closure $name): array
     {
         $nullable = $member->type instanceof NullableType;
         $type = $nullable ? $member->type->getWrappedType() : $member->type;
         $param = 'ParamConfigurator';
-        $notSet = 'NotSet';
-        $doc = null;
 
-        if (($type instanceof BuiltinType && TypeIdentifier::MIXED === $type->getTypeIdentifier()) || self::isNormalized($member, $type)) {
-            // a hook that normalizes or replaces the node accepts what it turns into the type
+        if (($type instanceof BuiltinType && TypeIdentifier::MIXED === $type->getTypeIdentifier()) || null !== $member->node?->definition) {
+            // the node that a definition hook returns accepts what no type of the class tells
             return ['mixed', null];
         }
 
         $sectionClass = self::getSectionClass($type, $member->node);
-        $wrapped = array_values(array_intersect([...$member->node?->acceptAndWrap ?? [], ...(null !== $sectionClass ? self::getClassNode($sectionClass)?->acceptAndWrap ?? [] : [])], ['string', 'int', 'bool']));
+        $classNode = null !== $sectionClass ? self::getClassNode($sectionClass) : null;
+        $wrapped = array_values(array_intersect([...$member->node?->acceptAndWrap ?? [], ...$classNode?->acceptAndWrap ?? []], ['string', 'int', 'bool']));
+        $docs = null;
 
         if (null !== $member->node?->types && self::isClassType($type)) {
             $classes = array_values(array_unique($member->node->types));
             $types = [...array_map($name, $classes), 'Partial', 'array'];
-            $doc = \sprintf('%s|array<string, mixed>%s|%s', self::describeObjects($classes, $name), $nullable ? '|null' : '', $notSet);
+            $docs = [self::describeObjects($classes, $name), 'array<string, mixed>'];
         } elseif (null !== $sectionClass) {
             // a section that can be enabled or disabled also takes a boolean, and null to disable it
             $types = [$name($sectionClass), 'Partial', 'array', ...$wrapped, ...($wrapped ? [$param] : []), ...($nullable ? ['bool'] : [])];
-            $doc = \sprintf('%s|array<string, mixed>%s|%s', self::describeObjects([$sectionClass], $name), implode('', array_map(static fn ($t) => '|'.$t, array_unique([...$wrapped, ...($nullable ? ['bool', 'null'] : [])]))), $notSet);
+            $docs = [self::describeObjects([$sectionClass], $name), 'array<string, mixed>', ...\array_slice($types, 3)];
         } elseif (null !== $nodeType = ConfigClass::getValueObjectNodeType($type, $member->node)) {
             $types = [$name($type->getClassName()), ...self::getScalarTypes($nodeType), $param];
         } elseif ($type instanceof EnumType) {
             $types = [$name($type->getClassName()), ...($type instanceof BackedEnumType ? [$type->getBackingType()->getTypeIdentifier()->value] : []), $param];
+            $docs = [self::describeEnum($type, $name), $param];
         } elseif ($type instanceof CollectionType) {
             $types = ['array', ...$wrapped, ...($wrapped ? [$param] : [])];
-            $doc = \sprintf('%s<%s>%s|%s', $type->isList() ? 'list' : 'array', self::describeItemType($member, $type->getCollectionValueType(), $name), implode('', array_map(static fn ($t) => '|'.$t, [...$wrapped, ...($nullable ? ['null'] : [])])), $notSet);
+            $docs = [self::describeCollection($member, $type, $member->refinement, $name), ...\array_slice($types, 1)];
         } else {
             $types = [$param];
             foreach ($type instanceof UnionType ? $type->getTypes() : [$type] as $scalar) {
                 $identifier = $scalar->getTypeIdentifier();
                 array_unshift($types, \in_array($identifier, [TypeIdentifier::TRUE, TypeIdentifier::FALSE], true) ? 'bool' : $identifier->value);
             }
+            $docs = [self::describeScalar($type, $member->refinement, $member->node, $name) ?? implode('|', \array_slice($types, 0, -1)), $param];
         }
 
-        if ($nullable) {
-            $types[] = 'null';
+        $docs ??= $types;
+        $hookTypes = array_filter([
+            null !== $member->node ? ConfigClass::getNormalizationType($member->node, $class, $member->name) : null,
+            null !== $classNode ? ConfigClass::getNormalizationType($classNode, $sectionClass) : null,
+        ]);
+
+        // a normalization hook receives the values its parameter accepts, and lets the other ones reach the node
+        foreach ($hookTypes as $hookType) {
+            foreach ($hookType instanceof UnionType ? $hookType->getTypes() : [$hookType] as $accepted) {
+                if ($accepted->isIdentifiedBy(TypeIdentifier::NULL)) {
+                    $nullable = true;
+
+                    continue;
+                }
+
+                if (null === $native = self::getNativeType($accepted, $name)) {
+                    return ['mixed', null];
+                }
+
+                $doc = self::describeType($accepted, $name);
+
+                if ($native !== $doc || !\in_array($native, $types, true)) {
+                    $docs[] = $doc;
+                }
+                $types[] = $native;
+            }
         }
 
-        return [implode('|', array_unique([...$types, $notSet])), $doc];
+        $native = implode('|', array_unique([...$types, ...($nullable ? ['null'] : []), 'NotSet']));
+        $doc = implode('|', array_unique([...$docs, ...($nullable ? ['null'] : []), 'NotSet']));
+
+        return [$native, $doc !== $native ? $doc : null];
     }
 
     /**
@@ -301,7 +333,7 @@ final class ConfigClassDumper
      *
      * @param \Closure(class-string): string $name
      */
-    private static function describeItemType(Member $member, Type $type, \Closure $name): string
+    private static function describeItemType(Member $member, Type $type, ?Refinement $refinement, \Closure $name): string
     {
         $nullable = $type instanceof NullableType;
         $wrappedType = $nullable ? $type->getWrappedType() : $type;
@@ -320,10 +352,225 @@ final class ConfigClassDumper
         }
 
         if ($wrappedType instanceof EnumType) {
-            return $name($wrappedType->getClassName()).($wrappedType instanceof BackedEnumType ? '|'.$wrappedType->getBackingType()->getTypeIdentifier()->value : '').$null;
+            return self::describeEnum($wrappedType, $name).$null;
         }
 
-        return (string) $type;
+        if ($wrappedType instanceof CollectionType) {
+            return self::describeCollection($member, $wrappedType, $refinement, $name).$null;
+        }
+
+        return (self::describeScalar($wrappedType, $refinement, null, $name) ?? self::describeType($wrappedType, $name)).$null;
+    }
+
+    /**
+     * @param \Closure(class-string): string $name
+     */
+    private static function describeCollection(Member $member, CollectionType $type, ?Refinement $refinement, \Closure $name): string
+    {
+        if ($type instanceof ArrayShapeType) {
+            return (string) $type;
+        }
+
+        return self::formatCollection($type, self::describeItemType($member, $type->getCollectionValueType(), $refinement?->items, $name));
+    }
+
+    private static function formatCollection(CollectionType $type, string $item): string
+    {
+        if ($type->isList()) {
+            return 'list<'.$item.'>';
+        }
+
+        $key = $type->getCollectionKeyType();
+        $anyKey = $key instanceof UnionType && $key->isIdentifiedBy(TypeIdentifier::INT) && $key->isIdentifiedBy(TypeIdentifier::STRING);
+
+        return match (true) {
+            $anyKey && 'mixed' === $item => 'array',
+            $anyKey => 'array<'.$item.'>',
+            default => 'array<'.$key.', '.$item.'>',
+        };
+    }
+
+    /**
+     * @param \Closure(class-string): string $name
+     */
+    private static function describeEnum(EnumType $type, \Closure $name): string
+    {
+        $enum = $name($type->getClassName());
+
+        return $type instanceof BackedEnumType ? $enum.'|value-of<'.$enum.'>' : $enum;
+    }
+
+    /**
+     * Returns the PHPDoc type of a scalar refined by its PHPDoc or its #[Node] attribute, or null when nothing refines it.
+     *
+     * @param \Closure(class-string): string $name
+     */
+    private static function describeScalar(Type $type, ?Refinement $refinement, ?Node $node, \Closure $name): ?string
+    {
+        $scalars = $type instanceof UnionType ? $type->getTypes() : [$type];
+
+        foreach ($scalars as $scalar) {
+            if (!$scalar instanceof BuiltinType) {
+                return null;
+            }
+        }
+
+        if (null !== $values = $node?->values ?? $refinement?->values) {
+            $values = array_values(array_filter($values, static fn (mixed $value): bool => null !== $value));
+            $bool = \in_array(true, $values, true) && \in_array(false, $values, true);
+            $literals = $bool ? ['bool'] : [];
+
+            foreach ($values as $value) {
+                if (!\is_scalar($value)) {
+                    return null;
+                }
+
+                if (!$bool || !\is_bool($value)) {
+                    $literals[] = \is_bool($value) ? ($value ? 'true' : 'false') : var_export($value, true);
+                }
+            }
+
+            return implode('|', $literals);
+        }
+
+        $min = $node?->min ?? $refinement?->min;
+        $max = $node?->max ?? $refinement?->max;
+        $types = $plain = [];
+
+        foreach ($scalars as $scalar) {
+            $identifier = $scalar->getTypeIdentifier();
+            $plain[] = \in_array($identifier, [TypeIdentifier::TRUE, TypeIdentifier::FALSE], true) ? 'bool' : $identifier->value;
+            $types[] = match (true) {
+                TypeIdentifier::INT === $identifier && (\is_int($min) || \is_int($max)) => \sprintf('int<%s, %s>', \is_int($min) ? $min : 'min', \is_int($max) ? $max : 'max'),
+                TypeIdentifier::STRING === $identifier && null !== $refinement?->classOf => 'object' === $refinement->classOf ? 'class-string' : 'class-string<'.$name($refinement->classOf).'>',
+                TypeIdentifier::STRING === $identifier && ($node?->cannotBeEmpty || $refinement?->cannotBeEmpty) => 'non-empty-string',
+                default => end($plain),
+            };
+        }
+
+        return $types !== $plain ? implode('|', array_unique($types)) : null;
+    }
+
+    /**
+     * Returns the native type of a type that a normalization hook accepts, or null when it is no native type.
+     *
+     * @param \Closure(class-string): string $name
+     */
+    private static function getNativeType(Type $type, \Closure $name): ?string
+    {
+        return match (true) {
+            $type instanceof ObjectType => $name($type->getClassName()),
+            $type instanceof CollectionType => $type->isIdentifiedBy(TypeIdentifier::ARRAY) ? 'array' : ($type->isIdentifiedBy(TypeIdentifier::ITERABLE) ? 'iterable' : null),
+            $type->isIdentifiedBy(TypeIdentifier::MIXED) || !$type instanceof BuiltinType => null,
+            $type->isIdentifiedBy(TypeIdentifier::TRUE, TypeIdentifier::FALSE) => 'bool',
+            default => $type->getTypeIdentifier()->value,
+        };
+    }
+
+    /**
+     * Returns the PHPDoc type of a type that a normalization hook accepts.
+     *
+     * @param \Closure(class-string): string $name
+     */
+    private static function describeType(Type $type, \Closure $name): string
+    {
+        return match (true) {
+            $type instanceof UnionType => implode('|', array_map(static fn (Type $t): string => self::describeType($t, $name), $type->getTypes())),
+            $type instanceof ArrayShapeType => (string) $type,
+            $type instanceof CollectionType => self::formatCollection($type, self::describeType($type->getCollectionValueType(), $name)),
+            $type instanceof ObjectType => $name($type->getClassName()),
+            default => (string) $type,
+        };
+    }
+
+    /**
+     * Returns the tokens of a method that a reformatting keeps: no whitespace nor comment, and unions in a canonical order.
+     *
+     * @return list<string>
+     */
+    private static function normalizeCode(string $code): array
+    {
+        $tokens = [];
+        foreach (token_get_all('<?php '.$code) as $token) {
+            [$id, $text] = \is_array($token) ? $token : [null, $token];
+
+            if (\in_array($id, [\T_OPEN_TAG, \T_WHITESPACE, \T_COMMENT], true)) {
+                continue;
+            }
+
+            if (\in_array($text, [')', ']'], true) && ',' === end($tokens)) {
+                // a trailing comma is a matter of style
+                array_pop($tokens);
+            }
+
+            $tokens[] = \T_DOC_COMMENT === $id ? self::normalizeDocComment($text) : $text;
+        }
+
+        for ($i = 0; $i < \count($tokens); ++$i) {
+            for ($j = $i + 1; '|' === ($tokens[$j] ?? null) && isset($tokens[$j + 1]); $j += 2) {
+            }
+
+            if ($j > $i + 1) {
+                $union = array_values(array_filter(\array_slice($tokens, $i, $j - $i), static fn (string $t): bool => '|' !== $t));
+                sort($union);
+                array_splice($tokens, $i, $j - $i, [implode('|', $union)]);
+            }
+        }
+
+        return $tokens;
+    }
+
+    /**
+     * Returns the lines of a PHPDoc without the stars, the blank lines and the alignment, with the unions of the types in a canonical order.
+     */
+    private static function normalizeDocComment(string $doc): string
+    {
+        $lines = [];
+        foreach (preg_split('/\R/', substr($doc, 3, -2)) as $line) {
+            $line = preg_replace('/\s+/', ' ', trim(ltrim(trim($line), '*')));
+
+            if (preg_match('/^@param (.+) (\$\w+)$/', $line, $matches)) {
+                $line = '@param '.self::sortUnions(preg_replace('/\s+/', '', $matches[1])).' '.$matches[2];
+            }
+
+            if ('' !== $line) {
+                $lines[] = $line;
+            }
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private static function sortUnions(string $type): string
+    {
+        $types = self::splitTopLevel($type, '|');
+        foreach ($types as $i => $t) {
+            if (preg_match('/^([^<{]*[<{])(.*)([>}])$/s', $t, $matches)) {
+                $types[$i] = $matches[1].implode(',', array_map(self::sortUnions(...), self::splitTopLevel($matches[2], ','))).$matches[3];
+            }
+        }
+        sort($types);
+
+        return implode('|', $types);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function splitTopLevel(string $type, string $separator): array
+    {
+        $parts = [''];
+        for ($i = 0, $depth = 0; $i < \strlen($type); ++$i) {
+            $depth += match ($type[$i]) { '<', '{', '(' => 1, '>', '}', ')' => -1, default => 0 };
+
+            if (0 === $depth && $separator === $type[$i]) {
+                $parts[] = '';
+            } else {
+                $parts[\count($parts) - 1] .= $type[$i];
+            }
+        }
+
+        return $parts;
     }
 
     /**

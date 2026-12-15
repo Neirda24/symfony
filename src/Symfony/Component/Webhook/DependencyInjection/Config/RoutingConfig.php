@@ -34,6 +34,8 @@ final class RoutingConfig
     /**
      * States the members to set, and leaves the other ones to the configurations this one is merged with.
      *
+     * @param non-empty-string|ParamConfigurator|NotSet $service
+     *
      * @return Partial<self>
      */
     public static function with(

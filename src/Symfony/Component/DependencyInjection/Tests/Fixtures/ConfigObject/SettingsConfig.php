@@ -34,7 +34,8 @@ final class SettingsConfig
     /**
      * States the members to set, and leaves the other ones to the configurations this one is merged with.
      *
-     * @param array<MailboxConfig|Partial<MailboxConfig>|array<string, mixed>>|NotSet $mailboxes
+     * @param int<1, 200>|ParamConfigurator|NotSet $itemsPerPage
+     * @param array<string, MailboxConfig|Partial<MailboxConfig>|array<string, mixed>>|NotSet $mailboxes
      *
      * @return Partial<self>
      */

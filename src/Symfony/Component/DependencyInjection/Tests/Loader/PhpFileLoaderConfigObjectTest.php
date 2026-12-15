@@ -93,6 +93,20 @@ class PhpFileLoaderConfigObjectTest extends TestCase
         $this->assertSame(5, $container->get(SettingsConsumer::class)->settings->itemsPerPage);
     }
 
+    public function testTheDefaultsThatAnObjectStatesDoNotOverrideAnEarlierConfiguration()
+    {
+        $container = $this->load('prod', 'explicit_defaults.php');
+
+        // the object cannot tell a default written on purpose from one left out
+        $this->assertSame(['support_email' => 'help@example.com', 'mailboxes' => ['sales' => ['address' => 'sales@example.com']]], $container->getExtensionConfig('app')[1]);
+
+        $container->compile();
+        $settings = $container->get(SettingsConsumer::class)->settings;
+
+        $this->assertSame(50, $settings->itemsPerPage);
+        $this->assertSame(500, $settings->mailboxes['sales']->quota);
+    }
+
     public function testTheWithMethodMatchesTheMembersOfTheClass()
     {
         $this->assertTrue(ConfigClassDumper::isWithMethodFresh(SettingsConfig::class), ConfigClassDumper::dumpWithMethod(SettingsConfig::class));

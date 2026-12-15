@@ -600,8 +600,7 @@ final class ConfigClass
 
         if (null !== $attribute->normalize) {
             [$normalizer, $reflection] = self::resolveHook($attribute->normalize, $class, $subject);
-            $parameter = $reflection->getParameters()[0] ?? throw new \LogicException(\sprintf('The normalization hook of "%s" must take the value to normalize as its first parameter.', $subject));
-            $type = $parameter->hasType() ? (self::$typeResolver ??= TypeResolver::create())->resolve($parameter) : Type::mixed();
+            $type = self::getHookParameterType($reflection, $subject);
 
             // the first expression normalizes the values its parameter accepts, the next ones declare its other types to the dumpers
             foreach (self::getAcceptedTypes($type) as $i => $acceptedType) {
@@ -622,6 +621,32 @@ final class ConfigClass
         if (null !== $attribute->configure) {
             self::resolveHook($attribute->configure, $class, $subject)[0]($node);
         }
+    }
+
+    /**
+     * Returns the type of the values that the normalization hook of an attribute receives, or null when it has no such hook.
+     *
+     * @param class-string $class      The class the attribute is declared on, or the class of the member it is declared on
+     * @param string       $memberName The member the attribute is declared on, empty for a class
+     *
+     * @internal
+     */
+    public static function getNormalizationType(Node $attribute, string $class, string $memberName = ''): ?Type
+    {
+        if (null === $attribute->normalize) {
+            return null;
+        }
+
+        $subject = '' === $memberName ? $class : \sprintf('%s::$%s', $class, $memberName);
+
+        return self::getHookParameterType(self::resolveHook($attribute->normalize, $class, $subject)[1], $subject);
+    }
+
+    private static function getHookParameterType(\ReflectionFunctionAbstract $reflection, string $subject): Type
+    {
+        $parameter = $reflection->getParameters()[0] ?? throw new \LogicException(\sprintf('The normalization hook of "%s" must take the value to normalize as its first parameter.', $subject));
+
+        return $parameter->hasType() ? (self::$typeResolver ??= TypeResolver::create())->resolve($parameter) : Type::mixed();
     }
 
     /**

@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
+use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\AcmeConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\CacheConfig;
@@ -59,6 +60,21 @@ class ConfigClassToArrayTest extends TestCase
             'logger' => ['enabled' => true, 'channel' => 'app'],
             'secondary_cache' => ['enabled' => false],
         ], (new ConfigClass(AcmeConfig::class))->toArray($config));
+    }
+
+    public function testTheDefaultsThatAnInstanceStatesDoNotOverrideAnEarlierConfiguration()
+    {
+        $configClass = new ConfigClass(AcmeConfig::class);
+
+        $merged = $configClass->hydrate((new Processor())->process($configClass->createTreeBuilder('acme')->buildTree(), [
+            ['api_key' => 'key', 'timeout' => 60, 'cache' => ['ttl' => 120]],
+            // 30 is the default of the class, and a TTL of 60 the one of the member
+            $configClass->toArray(new AcmeConfig('key', timeout: 30)),
+            $configClass->toArray(Partial::of(AcmeConfig::class, cache: new CacheConfig(ttl: 60))),
+        ]));
+
+        self::assertSame(60, $merged->timeout);
+        self::assertSame(120, $merged->cache->ttl);
     }
 
     #[DataProvider('provideConfigs')]

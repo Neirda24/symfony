@@ -38,8 +38,8 @@ final class NoPrivateNetworkConfig
     /**
      * States the members to set, and leaves the other ones to the configurations this one is merged with.
      *
-     * @param list<string>|string|null|NotSet $subnets
-     * @param list<string>|string|NotSet $allowList
+     * @param list<string>|string|ParamConfigurator|null|NotSet $subnets
+     * @param list<string>|string|ParamConfigurator|NotSet $allowList
      *
      * @return Partial<self>
      */

@@ -14,9 +14,16 @@ namespace Symfony\Component\Config\Tests\Definition\Mapping;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Mapping\ConfigClass;
 use Symfony\Component\Config\Definition\Mapping\ConfigClassDumper;
+use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\Config\Definition\Processor;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\AcmeConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\HooksConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\LockConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\TransportConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\RefinedConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\ReformattedConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\ShortcutConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\StaleConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\StorageConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\ValueObjectConfig;
 
@@ -41,13 +48,61 @@ class ConfigClassDumperTest extends TestCase
         $this->assertStringContainsString('     * @param list<Dsn|string>|NotSet $replicas', $code);
     }
 
-    public function testTheWithMethodAcceptsAnyValueOfANodeThatAHookNormalizesOrReplaces()
+    public function testTheWithMethodAcceptsWhatANormalizationHookReceivesNextToTheTypeOfTheMember()
     {
         $code = ConfigClassDumper::dumpWithMethod(HooksConfig::class);
 
-        $this->assertStringContainsString('        mixed $signals = NotSet::Value,', $code);
-        $this->assertStringContainsString('        mixed $context = NotSet::Value,', $code);
+        $this->assertStringContainsString('     * @param list<int>|list<int|string>|string|NotSet $signals', $code);
+        $this->assertStringContainsString('        array|string|NotSet $signals = NotSet::Value,', $code);
+        $this->assertStringContainsString('        int|ParamConfigurator|string|NotSet $level = NotSet::Value,', $code);
         $this->assertStringContainsString('        array|NotSet $hosts = NotSet::Value,', $code);
+
+        $processed = $this->process(HooksConfig::class, (new ConfigClass(HooksConfig::class))->toArray(Partial::of(HooksConfig::class, signals: 'SIGTERM', level: 'debug')));
+
+        $this->assertSame([15], $processed['signals']);
+        $this->assertSame(7, $processed['level']);
+    }
+
+    public function testTheWithMethodAcceptsAnyValueOfANodeThatAHookDefines()
+    {
+        $this->assertStringContainsString('        mixed $context = NotSet::Value,', ConfigClassDumper::dumpWithMethod(HooksConfig::class));
+        $this->assertStringContainsString('        mixed $resources = NotSet::Value,', ConfigClassDumper::dumpWithMethod(LockConfig::class));
+    }
+
+    public function testTheWithMethodTypesASectionWhoseClassNormalizesIt()
+    {
+        $code = ConfigClassDumper::dumpWithMethod(TransportConfig::class);
+
+        $this->assertStringContainsString('        RetryStrategyConfig|Partial|array|string|ParamConfigurator|NotSet $retryStrategy = NotSet::Value,', $code);
+        $this->assertStringContainsString('        CooldownStrategyConfig|Partial|array|string|ParamConfigurator|bool|null|NotSet $cooldownStrategy = NotSet::Value,', $code);
+    }
+
+    public function testThePhpDocOfTheWithMethodKeepsTheRefinementsOfTheMembers()
+    {
+        $code = ConfigClassDumper::dumpWithMethod(RefinedConfig::class);
+
+        $this->assertStringContainsString('     * @param non-empty-string|ParamConfigurator|NotSet $name', $code);
+        $this->assertStringContainsString('     * @param int<1, max>|ParamConfigurator|NotSet $workers', $code);
+        $this->assertStringContainsString('     * @param int<0, 100>|ParamConfigurator|NotSet $ratio', $code);
+        $this->assertStringContainsString("     * @param 'lax'|'strict'|ParamConfigurator|null|NotSet \$sameSite", $code);
+        $this->assertStringContainsString("     * @param bool|'auto'|ParamConfigurator|NotSet \$secure", $code);
+        $this->assertStringContainsString("     * @param 'fast'|'safe'|ParamConfigurator|NotSet \$mode", $code);
+        $this->assertStringContainsString('     * @param class-string<\Countable>|ParamConfigurator|NotSet $collection', $code);
+        $this->assertStringContainsString('     * @param array<string, int<1, 65535>>|NotSet $ports', $code);
+        $this->assertStringContainsString("     * @param array{'host': string, 'port'?: int}|NotSet \$server", $code);
+        // the native signature is unchanged
+        $this->assertStringContainsString('        int|ParamConfigurator|NotSet $ratio = NotSet::Value,', $code);
+
+        $code = ConfigClassDumper::dumpWithMethod(AcmeConfig::class);
+
+        $this->assertStringContainsString('     * @param int<1, 120>|ParamConfigurator|NotSet $timeout', $code);
+        $this->assertStringContainsString('     * @param Mode|value-of<Mode>|ParamConfigurator|NotSet $mode', $code);
+    }
+
+    public function testTheFreshnessOfTheWithMethodIgnoresItsFormatting()
+    {
+        $this->assertTrue(ConfigClassDumper::isWithMethodFresh(ReformattedConfig::class), ConfigClassDumper::dumpWithMethod(ReformattedConfig::class));
+        $this->assertFalse(ConfigClassDumper::isWithMethodFresh(StaleConfig::class));
     }
 
     public function testTheWithMethodAcceptsTheScalarsThatASectionWraps()

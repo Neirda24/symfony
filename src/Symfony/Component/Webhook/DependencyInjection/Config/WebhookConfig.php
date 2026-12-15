@@ -55,7 +55,9 @@ final class WebhookConfig
      * States the members to set, and leaves the other ones to the configurations this one is merged with.
      *
      * @param NoPrivateNetworkConfig|Partial<NoPrivateNetworkConfig>|array<string, mixed>|bool|null|NotSet $noPrivateNetwork
-     * @param array<RoutingConfig|Partial<RoutingConfig>|array<string, mixed>>|NotSet $routing
+     * @param SignatureFormat|value-of<SignatureFormat>|ParamConfigurator|NotSet $signatureFormat
+     * @param int<0, max>|ParamConfigurator|NotSet $timestampTolerance
+     * @param array<string, RoutingConfig|Partial<RoutingConfig>|array<string, mixed>>|NotSet $routing
      *
      * @return Partial<self>
      */
