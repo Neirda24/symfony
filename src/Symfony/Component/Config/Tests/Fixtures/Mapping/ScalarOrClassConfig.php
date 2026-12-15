@@ -14,7 +14,7 @@ namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 final class ScalarOrClassConfig
 {
     public function __construct(
-        public readonly string|CacheConfig $cache = 'cache.app',
+        public readonly string|CacheConfig $cache,
     ) {
     }
 }

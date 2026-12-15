@@ -21,11 +21,14 @@ return static function (ContainerConfigurator $container) {
         'items_per_page' => 50,
         'mailboxes' => ['sales' => ['address' => 'sales@example.com', 'quota' => 500]],
     ]);
-    // 20 and 100 are the defaults of the classes, written on purpose
-    $container->extension('app', new SettingsConfig(
-        supportEmail: 'help@example.com',
-        itemsPerPage: 20,
-        mailboxes: ['sales' => new MailboxConfig('sales@example.com', quota: 100)],
-    ));
+    // 20 and 100 are the defaults of the classes, which an instance states like any other value, while with() states only what it is given
+    $container->extension('app', 'prod' === $container->env()
+        ? new SettingsConfig(
+            supportEmail: 'help@example.com',
+            itemsPerPage: 20,
+            mailboxes: ['sales' => new MailboxConfig('sales@example.com', quota: 100)],
+        )
+        : SettingsConfig::with(supportEmail: 'help@example.com', mailboxes: ['sales' => MailboxConfig::with(address: 'sales@example.com')]),
+    );
     $container->services()->set(SettingsConsumer::class)->autowire()->public();
 };

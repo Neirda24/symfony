@@ -7,5 +7,6 @@ use Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject\SettingsCo
 
 return new SettingsConfig(
     supportEmail: 'help@example.com',
-    mailboxes: ['sales' => new MailboxConfig('sales@example.com')],
+    itemsPerPage: 20,
+    mailboxes: ['sales' => new MailboxConfig('sales@example.com', 100)],
 );

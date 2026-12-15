@@ -14,7 +14,7 @@ namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 final class TreeConfig
 {
     public function __construct(
-        public readonly ?TreeConfig $child = null,
+        public readonly ?TreeConfig $child,
     ) {
     }
 }

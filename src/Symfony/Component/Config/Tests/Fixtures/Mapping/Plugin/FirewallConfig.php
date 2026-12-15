@@ -22,7 +22,7 @@ final class FirewallConfig
      */
     public function __construct(
         public readonly string $pattern,
-        public readonly ?string $provider = null,
+        public readonly ?string $provider,
         #[Node(types: AuthenticatorConfigInterface::class, inline: true)]
         public readonly array $authenticators = [],
     ) {

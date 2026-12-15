@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class VariableUnionConfig
 {
     /**
@@ -19,7 +21,8 @@ final class VariableUnionConfig
      * @param list<string|array{service_id: string, advisory?: bool}> $stores
      */
     public function __construct(
-        public readonly bool|int|array|null $log = true,
+        #[Node(default: true)]
+        public readonly bool|int|array|null $log,
         public readonly array $elements = [],
         public readonly array $stores = [],
     ) {

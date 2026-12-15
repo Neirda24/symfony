@@ -11,15 +11,18 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
 
 #[AsConfigService]
 final class RetryConfig
 {
-    public int $max = 3;
+    #[Node(default: 3)]
+    public int $max;
 
     /**
      * @var list<int>
      */
-    public array $codes = [503];
+    #[Node(default: [503])]
+    public array $codes;
 }

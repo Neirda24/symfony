@@ -24,23 +24,29 @@ final class AcmeConfig
     public function __construct(
         #[Node(info: 'The key to call the API with.')]
         public readonly string $apiKey,
-        #[Node(min: 1, max: 120)]
-        public readonly int $timeout = 30,
-        public readonly float $ratio = 0.5,
-        public readonly bool $debug = false,
-        public readonly ?string $dsn = null,
-        public readonly Mode $mode = Mode::Fast,
-        #[Node(singular: 'host')]
-        public readonly array $hosts = ['localhost'],
-        public readonly CacheConfig $cache = new CacheConfig(ttl: 60),
-        public readonly ?LoggerConfig $logger = null,
-        public readonly ?CacheConfig $secondaryCache = new CacheConfig(),
+        #[Node(min: 1, max: 120, default: 30)]
+        public readonly int $timeout,
+        #[Node(default: 0.5)]
+        public readonly float $ratio,
+        #[Node(default: false)]
+        public readonly bool $debug,
+        public readonly ?string $dsn,
+        #[Node(default: Mode::Fast)]
+        public readonly Mode $mode,
+        #[Node(singular: 'host', default: ['localhost'])]
+        public readonly array $hosts,
+        #[Node(default: ['ttl' => 60])]
+        public readonly CacheConfig $cache,
+        public readonly ?LoggerConfig $logger,
+        #[Node(enabledByDefault: true)]
+        public readonly ?CacheConfig $secondaryCache,
+        #[Node(default: 80)]
+        public readonly int|string $port,
         #[Node(singular: 'client', keyAttribute: 'name')]
         public readonly array $clients = [],
         public readonly array $fallbackModes = [],
         public readonly array $ports = [],
         public readonly array $extra = [],
-        public readonly int|string $port = 80,
     ) {
         if ('' === trim($apiKey)) {
             throw new \InvalidArgumentException('The API key cannot be blank.');

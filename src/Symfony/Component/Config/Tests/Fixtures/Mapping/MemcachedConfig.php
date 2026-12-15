@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class MemcachedConfig
 {
     /**
@@ -18,7 +20,8 @@ final class MemcachedConfig
      */
     public function __construct(
         public readonly array $servers,
-        public readonly int $port = 11211,
+        #[Node(default: 11211)]
+        public readonly int $port,
     ) {
     }
 }

@@ -19,18 +19,19 @@ final readonly class AttributeItemsConfig
      * @param list<int> $hosts the attribute wins over the PHPDoc
      */
     public function __construct(
+        #[Node(values: ['lax', 'strict'], default: 'lax')]
+        public string $sameSite,
+        public ?int $limit,
+        #[Node(default: 1.0)]
+        public float $ratio,
+        public mixed $anything,
         #[Node(listOf: 'string')]
         public array $hosts = [],
         #[Node(mapOf: ClientConfig::class, keyAttribute: 'name')]
         public array $clients = [],
         #[Node(listOf: Mode::class)]
         public array $modes = [],
-        #[Node(values: ['lax', 'strict'])]
-        public string $sameSite = 'lax',
-        public ?int $limit = null,
-        public float $ratio = 1,
         public iterable $items = [],
-        public mixed $anything = null,
     ) {
     }
 }

@@ -6,6 +6,7 @@ CHANGELOG
 
  * Add `ConfigClass` to derive a configuration tree from the constructor of a class, and to create instances of the class from processed configurations
  * Add the `#[Node]` attribute to describe the node that a member of a configuration class maps to
+ * Declare the defaults of the members of a configuration class with `#[Node(default: ...)]` instead of PHP, which an instance cannot tell from a written value, apart from `[]` on a list or a map that merges deeply; a nullable member defaults to `null`, a nullable section is disabled by default, and a section takes the defaults of its class
  * Allow `#[Node]` on a configuration class, to describe its node wherever the class is used
  * Add the `normalize`, `configure` and `definition` hooks to `#[Node]`, to normalize, complete or replace the node derived from a class or a member
  * Derive the tree of `Configuration` from the class of the first parameter of the public `loadConfig()` method of a subject that implements `TypedConfigExtensionInterface`, before the subject configures it
@@ -18,7 +19,7 @@ CHANGELOG
  * Add the `#[Validate]` attribute to check the members of a configuration class named by the parameters of a public static method, when the configuration is hydrated, or once the container resolves the env vars of one of them
  * Add a union of shapes per type to the shapes generated for a section with a `typeKey`
  * Add `ConfigClass::map()` to describe the instances of a configuration class, such as service definitions, instead of creating them
- * Add `ConfigClass::toArray()` to turn an instance of a configuration class into the configuration it stands for, without the members that hold their default value, so that it merges with other configurations
+ * Add `ConfigClass::toArray()` to turn an instance of a configuration class into the configuration it stands for, every member it holds, so that it merges with other configurations
  * Add `Partial` to set some members of a configuration class and leave the other ones to the configurations it is merged with
  * Add `ConfigClassDumper` to dump the `with()` method that types the partial configurations of a class, and to convert a configuration array to the PHP code that states it with the class
  * Add `Partial::when()` and `Partial::whenNot()` to state a configuration for some environments

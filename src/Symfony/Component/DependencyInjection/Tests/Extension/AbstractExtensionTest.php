@@ -182,7 +182,7 @@ class AbstractExtensionTest extends TestCase
 
         $container = $this->processLoadExtension($extension, ['amqp://localhost', ['retry_codes' => ['503']]]);
 
-        self::assertEquals(new TransportConfig('amqp://localhost', retryCodes: ['503']), $extension->config);
+        self::assertEquals(new TransportConfig('amqp://localhost', false, ['503']), $extension->config);
         self::assertSame('amqp://localhost', $container->getParameter('transport.dsn'));
         self::assertSame(['dsn' => 'amqp://localhost', 'retry_codes' => ['503'], 'debug' => false], $container->getParameter('transport.array'));
     }

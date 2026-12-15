@@ -112,7 +112,7 @@ class ContainerConfigurator extends AbstractConfigurator
     }
 
     /**
-     * @param mixed $config The configuration, in which instances of configuration classes stand for their values apart from the defaults
+     * @param mixed $config The configuration, in which instances of configuration classes stand for every member they hold
      */
     final public function extension(string $namespace, mixed $config, bool $prepend = false): void
     {

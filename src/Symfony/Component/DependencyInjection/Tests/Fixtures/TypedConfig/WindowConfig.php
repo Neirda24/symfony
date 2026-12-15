@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
 
 #[AsConfigService]
@@ -19,8 +20,10 @@ final class WindowConfig
     public readonly int $milliseconds;
 
     public function __construct(
-        int $seconds = 1,
-        public readonly string $name = 'default',
+        #[Node(default: 1)]
+        int $seconds,
+        #[Node(default: 'default')]
+        public readonly string $name,
     ) {
         $this->milliseconds = $seconds * 1000;
     }

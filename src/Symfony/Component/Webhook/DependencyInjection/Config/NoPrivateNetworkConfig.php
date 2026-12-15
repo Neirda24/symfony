@@ -29,7 +29,7 @@ final class NoPrivateNetworkConfig
      */
     public function __construct(
         #[Node(info: 'Subnets in CIDR notation to consider private. Defaults to the standard private subnets.', acceptAndWrap: ['string'])]
-        public readonly ?array $subnets = null,
+        public readonly ?array $subnets,
         #[Node(info: 'IPs or subnets in CIDR notation to send to even when they match the private subnets.', acceptAndWrap: ['string'])]
         public readonly array $allowList = [],
     ) {

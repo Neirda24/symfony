@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\Attribute\Validate;
 
 final class BoundsConfig
@@ -19,10 +20,14 @@ final class BoundsConfig
      * @param list<EndpointConfig> $endpoints
      */
     public function __construct(
-        public readonly int $min = 1,
-        public readonly int $max = 10,
-        public readonly int $timeout = 30,
-        public readonly EndpointConfig $endpoint = new EndpointConfig('https://example.com'),
+        #[Node(default: 1)]
+        public readonly int $min,
+        #[Node(default: 10)]
+        public readonly int $max,
+        #[Node(default: 30)]
+        public readonly int $timeout,
+        #[Node(default: ['url' => 'https://example.com'])]
+        public readonly EndpointConfig $endpoint,
         public readonly array $endpoints = [],
     ) {
     }

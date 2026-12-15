@@ -24,7 +24,8 @@ final class LockConfig
      * @param array<string, list<string|array{service_id: string, advisory: bool}>> $resources
      */
     public function __construct(
-        public readonly bool $enabled = true,
+        #[Node(default: true)]
+        public readonly bool $enabled,
         #[Node(
             singular: 'resource',
             info: 'Defaults to a "default" resource using the semaphore store when it is supported, the flock store otherwise.',

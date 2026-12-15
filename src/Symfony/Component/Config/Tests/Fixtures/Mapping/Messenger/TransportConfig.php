@@ -25,14 +25,14 @@ final class TransportConfig
     public function __construct(
         public readonly string $dsn,
         #[Node(info: 'Service id of a custom serializer to use.', resolvesAtCompileTime: true)]
-        public readonly ?string $serializer = null,
-        #[Node(singular: 'option', keyAttribute: 'key')]
-        public readonly array $options = [],
+        public readonly ?string $serializer,
+        #[Node(singular: 'option', keyAttribute: 'key', default: [])]
+        public readonly array $options,
         #[Node(info: 'Transport name to send failed messages to (after all retries have failed).', resolvesAtCompileTime: true)]
-        public readonly ?string $failureTransport = null,
-        public readonly RetryStrategyConfig $retryStrategy = new RetryStrategyConfig(),
+        public readonly ?string $failureTransport,
+        public readonly RetryStrategyConfig $retryStrategy,
         #[Node(info: 'Stops consuming this transport for a while after its messages fail. With the default strategy, each worker counts its own failures.', acceptAndWrap: ['string'], wrapKey: 'service')]
-        public readonly ?CooldownStrategyConfig $cooldownStrategy = null,
+        public readonly ?CooldownStrategyConfig $cooldownStrategy,
     ) {
     }
 }

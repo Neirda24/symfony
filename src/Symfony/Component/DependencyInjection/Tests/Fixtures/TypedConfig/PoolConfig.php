@@ -11,15 +11,19 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
 
 #[AsConfigService]
 final class PoolConfig
 {
     public function __construct(
-        public readonly int $size = 10,
-        public readonly \DateTimeZone $timezone = new \DateTimeZone('UTC'),
-        public readonly \DateInterval $idleTimeout = new \DateInterval('PT5M'),
+        #[Node(default: 10)]
+        public readonly int $size,
+        #[Node(default: 'UTC')]
+        public readonly \DateTimeZone $timezone,
+        #[Node(default: new \DateInterval('PT5M'))]
+        public readonly \DateInterval $idleTimeout,
     ) {
     }
 }

@@ -22,6 +22,7 @@ use Symfony\Component\Config\Definition\Mapping\ConfigClassDumper;
 use Symfony\Component\Config\Definition\NodeInterface;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\CacheConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\RetryStrategyConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\TransportConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\PhpErrorsConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\ScalarOrClassConfig;
@@ -143,11 +144,11 @@ class ConfigClassVariableUnionTest extends TestCase
         $configClass = new ConfigClass(TransportsConfig::class);
 
         $this->assertEquals(
-            new TransportsConfig(new TransportConfig('redis://a'), new TransportConfig('doctrine://b'), [new TransportConfig('amqp://c')], new CacheConfig(ttl: 60)),
+            new TransportsConfig(self::createTransport('redis://a'), self::createTransport('doctrine://b'), [self::createTransport('amqp://c')], new CacheConfig('cache.app', 60)),
             $configClass->hydrate((new Processor())->process($tree, [['transport' => 'redis://a', 'failure' => 'doctrine://b', 'fallbacks' => 'amqp://c', 'cache' => 60]]), 'acme'),
         );
         $this->assertEquals(
-            new TransportsConfig(new TransportConfig('redis://a', options: ['x' => 1]), null, [new TransportConfig('amqp://c'), new TransportConfig('amqp://d')]),
+            new TransportsConfig(self::createTransport('redis://a', ['x' => 1]), null, [self::createTransport('amqp://c'), self::createTransport('amqp://d')], new CacheConfig('cache.app', 3600)),
             $configClass->hydrate((new Processor())->process($tree, [['transport' => ['dsn' => 'redis://a', 'options' => ['x' => 1]], 'fallbacks' => ['amqp://c', ['dsn' => 'amqp://d']]]]), 'acme'),
         );
         $this->assertStringContainsString('        TransportConfig|Partial|array|string|ParamConfigurator|NotSet $transport = NotSet::Value,', ConfigClassDumper::dumpWithMethod(TransportsConfig::class));
@@ -164,6 +165,11 @@ class ConfigClassVariableUnionTest extends TestCase
     /**
      * @param class-string $class
      */
+    private static function createTransport(string $dsn, array $options = []): TransportConfig
+    {
+        return new TransportConfig($dsn, null, $options, null, new RetryStrategyConfig(null, 3, 1000, 2.0, 0, 0.1), null);
+    }
+
     private static function createTree(string $class): NodeInterface
     {
         return (new ConfigClass($class))->createTreeBuilder('acme')->buildTree();

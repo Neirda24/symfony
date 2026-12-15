@@ -68,12 +68,12 @@ class ConfigClassOpenTypesTest extends TestCase
 
         $this->assertEquals(new SecurityConfig(
             ['users' => new MemoryProviderConfig(['admin' => ['ROLE_ADMIN', 'ROLE_USER']]), 'all' => new ChainProviderConfig(['users'])],
-            ['main' => new FirewallConfig('^/', authenticators: ['remote_user' => new RemoteUserConfig('users')])],
+            ['main' => new FirewallConfig('^/', null, ['remote_user' => new RemoteUserConfig('users', 'REMOTE_USER')])],
         ), $config);
 
         $config = $this->process([['firewalls' => ['main' => ['pattern' => '^/', 'remote_user' => [], 'form_login' => ['check_path' => '/in']]]]]);
 
-        $this->assertEquals(['form_login' => new FormLoginConfig('/in'), 'remote_user' => new RemoteUserConfig()], $config->firewalls['main']->authenticators);
+        $this->assertEquals(['form_login' => new FormLoginConfig('/in', '_username'), 'remote_user' => new RemoteUserConfig(null, 'REMOTE_USER')], $config->firewalls['main']->authenticators);
     }
 
     public function testACallbackDefinesASectionThatStaysAnArray()
@@ -94,8 +94,8 @@ class ConfigClassOpenTypesTest extends TestCase
         $config = $configClass->hydrate($processed, 'security');
 
         $this->assertEquals(['users' => ['ldap' => ['service' => 'ldap.client']]], $config->providers);
-        $this->assertEquals(['form_login' => new FormLoginConfig(), 'http_basic' => ['realm' => 'Secured Area']], $config->firewalls['main']->authenticators);
-        $this->assertSame(['pattern' => '^/', 'form_login' => [], 'http_basic' => ['realm' => 'Secured Area']], (new ConfigClass(FirewallConfig::class, $types))->toArray($config->firewalls['main']));
+        $this->assertEquals(['form_login' => new FormLoginConfig('/login_check', '_username'), 'http_basic' => ['realm' => 'Secured Area']], $config->firewalls['main']->authenticators);
+        $this->assertSame(['pattern' => '^/', 'provider' => null, 'form_login' => ['check_path' => '/login_check', 'username_parameter' => '_username'], 'http_basic' => ['realm' => 'Secured Area']], (new ConfigClass(FirewallConfig::class, $types))->toArray($config->firewalls['main']));
     }
 
     public function testAKeyNoClassIsRegisteredForIsRejected()
@@ -131,8 +131,8 @@ class ConfigClassOpenTypesTest extends TestCase
         $configClass = new ConfigClass(FirewallConfig::class, self::TYPES);
 
         $this->assertSame(
-            ['pattern' => '^/', 'form_login' => ['check_path' => '/in'], 'remote_user' => []],
-            $configClass->toArray(new FirewallConfig('^/', authenticators: ['form_login' => new FormLoginConfig('/in'), 'remote_user' => new RemoteUserConfig()])),
+            ['pattern' => '^/', 'provider' => null, 'form_login' => ['check_path' => '/in', 'username_parameter' => '_username'], 'remote_user' => ['provider' => null, 'user' => 'REMOTE_USER']],
+            $configClass->toArray(new FirewallConfig('^/', null, ['form_login' => new FormLoginConfig('/in', '_username'), 'remote_user' => new RemoteUserConfig(null, 'REMOTE_USER')])),
         );
         $this->assertSame(
             ['pattern' => '^/', 'form_login' => ['check_path' => '/in']],
@@ -142,7 +142,7 @@ class ConfigClassOpenTypesTest extends TestCase
         $this->expectException(InvalidConfigurationException::class);
         $this->expectExceptionMessage('The "x509" key of the member "$authenticators" does not accept "Symfony\Component\Config\Tests\Fixtures\Mapping\Plugin\X509Config", the registered keys are "form_login", "remote_user".');
 
-        $configClass->toArray(FirewallConfig::with(pattern: '^/', x509: new X509Config()));
+        $configClass->toArray(FirewallConfig::with(pattern: '^/', x509: new X509Config('SSL_CLIENT_S_DN_Email')));
     }
 
     private function process(array $configs): SecurityConfig

@@ -24,11 +24,11 @@ final class TransportsConfig
      */
     public function __construct(
         public readonly TransportConfig $transport,
-        public readonly ?TransportConfig $failure = null,
-        #[Node(acceptAndWrap: ['string'])]
-        public readonly array $fallbacks = [],
+        public readonly ?TransportConfig $failure,
+        #[Node(acceptAndWrap: ['string'], default: [])]
+        public readonly array $fallbacks,
         #[Node(acceptAndWrap: ['int'], wrapKey: 'ttl')]
-        public readonly CacheConfig $cache = new CacheConfig(),
+        public readonly CacheConfig $cache,
     ) {
     }
 }

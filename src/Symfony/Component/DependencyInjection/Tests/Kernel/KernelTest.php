@@ -274,7 +274,7 @@ class KernelTest extends TestCase
             use Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject\SettingsConfig;
 
             return [
-                new SettingsConfig('help@example.com', mailboxes: ['sales' => new MailboxConfig('sales@example.com')]),
+                new SettingsConfig('help@example.com', 20, ['sales' => new MailboxConfig('sales@example.com', 100)]),
                 'when@test' => [
                     Partial::of(SettingsConfig::class, itemsPerPage: env('APP_ITEMS_PER_PAGE')->int()),
                 ],

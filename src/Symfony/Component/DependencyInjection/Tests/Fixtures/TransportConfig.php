@@ -11,14 +11,18 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class TransportConfig
 {
     /**
      * @param list<string> $retryCodes
      */
     public function __construct(
-        public readonly string $dsn = 'null://',
-        public readonly bool $debug = false,
+        #[Node(default: 'null://')]
+        public readonly string $dsn,
+        #[Node(default: false)]
+        public readonly bool $debug,
         public readonly array $retryCodes = [],
     ) {
     }

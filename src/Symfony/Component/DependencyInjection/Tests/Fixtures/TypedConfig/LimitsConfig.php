@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\Attribute\Validate;
 use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
 
@@ -18,10 +19,14 @@ use Symfony\Component\DependencyInjection\Attribute\AsConfigService;
 final class LimitsConfig
 {
     public function __construct(
-        public readonly bool $enabled = true,
-        public readonly int $timeout = 30,
-        public readonly int $min = 1,
-        public readonly int $max = 10,
+        #[Node(default: true)]
+        public readonly bool $enabled,
+        #[Node(default: 30)]
+        public readonly int $timeout,
+        #[Node(default: 1)]
+        public readonly int $min,
+        #[Node(default: 10)]
+        public readonly int $max,
     ) {
     }
 

@@ -20,7 +20,8 @@ final class HttpCacheConfig
     public function __construct(
         #[Node(default: '%kernel.debug%')]
         public readonly bool $debug,
-        public readonly int $defaultTtl = 0,
+        #[Node(default: 0)]
+        public readonly int $defaultTtl,
     ) {
     }
 }

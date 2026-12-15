@@ -21,9 +21,9 @@ final class TreeDefaultsConfig
         #[Node(default: '%kernel.debug%')]
         public readonly bool $debug,
         #[Node(enabledByDefault: 'isFormInstalled')]
-        public readonly ?CacheConfig $form = null,
-        #[Node(listOf: 'string', deepMerging: false)]
-        public readonly array $hosts = ['localhost'],
+        public readonly ?CacheConfig $form,
+        #[Node(listOf: 'string', deepMerging: false, default: ['localhost'])]
+        public readonly array $hosts,
     ) {
     }
 

@@ -11,11 +11,15 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping\Plugin;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class FormLoginConfig implements AuthenticatorConfigInterface
 {
     public function __construct(
-        public readonly string $checkPath = '/login_check',
-        public readonly string $usernameParameter = '_username',
+        #[Node(default: '/login_check')]
+        public readonly string $checkPath,
+        #[Node(default: '_username')]
+        public readonly string $usernameParameter,
     ) {
     }
 }

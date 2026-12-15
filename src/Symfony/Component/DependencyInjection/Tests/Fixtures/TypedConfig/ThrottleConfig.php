@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\TypedConfig;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\Attribute\Validate;
 
 final class ThrottleConfig
@@ -19,9 +20,11 @@ final class ThrottleConfig
      * @param array<string, LimitsConfig> $pools
      */
     public function __construct(
-        public readonly int $min = 1,
-        public readonly int $max = 10,
-        public readonly WindowConfig $window = new WindowConfig(),
+        #[Node(default: 1)]
+        public readonly int $min,
+        #[Node(default: 10)]
+        public readonly int $max,
+        public readonly WindowConfig $window,
         public readonly array $pools = [],
     ) {
     }

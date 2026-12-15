@@ -26,14 +26,14 @@ final class HooksConfig
      * @param array<string, mixed> $context
      */
     public function __construct(
-        #[Node(normalize: 'parseSignals')]
-        public readonly array $signals = [],
-        #[Node(configure: 'replaceOnMerge')]
-        public readonly array $hosts = [],
-        #[Node(normalize: [self::class, 'parseLevel'])]
-        public readonly int $level = 0,
-        #[Node(definition: self::class.'::defineContext', info: 'Any value.')]
-        public readonly array $context = ['locale' => 'en'],
+        #[Node(normalize: 'parseSignals', default: [])]
+        public readonly array $signals,
+        #[Node(configure: 'replaceOnMerge', default: [])]
+        public readonly array $hosts,
+        #[Node(normalize: [self::class, 'parseLevel'], default: 0)]
+        public readonly int $level,
+        #[Node(definition: self::class.'::defineContext', info: 'Any value.', default: ['locale' => 'en'])]
+        public readonly array $context,
     ) {
     }
 

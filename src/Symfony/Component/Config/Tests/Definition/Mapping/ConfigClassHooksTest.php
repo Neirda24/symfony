@@ -27,6 +27,7 @@ use Symfony\Component\Config\Definition\NodeInterface;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\HooksConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\LockConfig;
+use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\BusConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\CooldownStrategyConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\MessengerConfig;
 use Symfony\Component\Config\Tests\Fixtures\Mapping\Messenger\RetryStrategyConfig;
@@ -132,9 +133,12 @@ class ConfigClassHooksTest extends TestCase
 
         $this->assertEquals(new MessengerConfig(['async' => new TransportConfig(
             'sync://',
-            retryStrategy: new RetryStrategyConfig('app.retry'),
-            cooldownStrategy: new CooldownStrategyConfig('app.cooldown'),
-        )]), $config);
+            null,
+            [],
+            null,
+            new RetryStrategyConfig('app.retry', 3, 1000, 2.0, 0, 0.1),
+            new CooldownStrategyConfig('app.cooldown', 5, 1000, 2.0, 60000, 0.1),
+        )], null, null, ['messenger.bus.default' => new BusConfig([], false)]), $config);
     }
 
     #[DataProvider('provideInvalidMessengerConfigs')]
@@ -163,10 +167,10 @@ class ConfigClassHooksTest extends TestCase
         $configClass = new ConfigClass(HooksConfig::class);
         $tree = $configClass->createTreeBuilder('acme')->buildTree();
 
-        $this->assertEquals(new HooksConfig([15, 2]), $configClass->hydrate((new Processor())->process($tree, [['signals' => ['SIGTERM', 2]]]), 'acme'));
-        $this->assertEquals(new HooksConfig([15]), $configClass->hydrate((new Processor())->process($tree, [['signals' => 'SIGTERM']]), 'acme'));
-        $this->assertEquals(new HooksConfig(level: 7), $configClass->hydrate((new Processor())->process($tree, [['level' => 'debug']]), 'acme'));
-        $this->assertEquals(new HooksConfig(level: 3), $configClass->hydrate((new Processor())->process($tree, [['level' => 3]]), 'acme'));
+        $this->assertEquals(new HooksConfig([15, 2], [], 0, ['locale' => 'en']), $configClass->hydrate((new Processor())->process($tree, [['signals' => ['SIGTERM', 2]]]), 'acme'));
+        $this->assertEquals(new HooksConfig([15], [], 0, ['locale' => 'en']), $configClass->hydrate((new Processor())->process($tree, [['signals' => 'SIGTERM']]), 'acme'));
+        $this->assertEquals(new HooksConfig([], [], 7, ['locale' => 'en']), $configClass->hydrate((new Processor())->process($tree, [['level' => 'debug']]), 'acme'));
+        $this->assertEquals(new HooksConfig([], [], 3, ['locale' => 'en']), $configClass->hydrate((new Processor())->process($tree, [['level' => 3]]), 'acme'));
     }
 
     public function testNormalizationHookDeclaresTheTypesItAccepts()
@@ -201,10 +205,10 @@ class ConfigClassHooksTest extends TestCase
 
     public function testHooksMustBeStatic()
     {
-        $config = new class {
+        $config = new class('') {
             public function __construct(
                 #[Node(configure: 'configure')]
-                public readonly string $name = '',
+                public readonly string $name,
             ) {
             }
 
@@ -221,10 +225,10 @@ class ConfigClassHooksTest extends TestCase
 
     public function testDefinitionHookMustReturnANodeNamedAfterTheMember()
     {
-        $config = new class {
+        $config = new class('') {
             public function __construct(
                 #[Node(definition: 'define')]
-                public readonly string $name = '',
+                public readonly string $name,
             ) {
             }
 
@@ -242,9 +246,9 @@ class ConfigClassHooksTest extends TestCase
 
     public function testClassAttributeCannotDescribeAMember()
     {
-        $config = new #[Node(singular: 'item')] class {
+        $config = new #[Node(singular: 'item')] class('') {
             public function __construct(
-                public readonly string $name = '',
+                public readonly string $name,
             ) {
             }
         };
@@ -257,9 +261,9 @@ class ConfigClassHooksTest extends TestCase
 
     public function testClassAttributeCannotDescribeTheTypeOfAMember()
     {
-        $config = new #[Node(typeKey: 'type')] class {
+        $config = new #[Node(typeKey: 'type')] class('') {
             public function __construct(
-                public readonly string $name = '',
+                public readonly string $name,
             ) {
             }
         };

@@ -19,12 +19,15 @@ final class ValueObjectConfig
      * @param list<Dsn> $replicas
      */
     public function __construct(
-        public readonly Dsn $dsn = new Dsn('redis', 'localhost'),
-        #[Node(factory: '__construct')]
-        public readonly Port $port = new Port(80),
-        public readonly \DateInterval $ttl = new \DateInterval('PT1H'),
-        public readonly \DateTimeZone $timezone = new \DateTimeZone('UTC'),
-        public readonly ?\DateTimeImmutable $since = null,
+        #[Node(default: new Dsn('redis', 'localhost'))]
+        public readonly Dsn $dsn,
+        #[Node(factory: '__construct', default: 80)]
+        public readonly Port $port,
+        #[Node(default: new \DateInterval('PT1H'))]
+        public readonly \DateInterval $ttl,
+        #[Node(default: 'UTC')]
+        public readonly \DateTimeZone $timezone,
+        public readonly ?\DateTimeImmutable $since,
         public readonly array $replicas = [],
     ) {
     }

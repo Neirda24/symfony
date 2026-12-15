@@ -22,10 +22,10 @@ final class StaleConfig
      * @param list<string>|null $tags
      */
     public function __construct(
-        #[Node(min: 1)]
-        public readonly int $workers = 1,
-        public readonly ?string $dsn = null,
-        public readonly ?array $tags = null,
+        #[Node(min: 1, default: 1)]
+        public readonly int $workers,
+        public readonly ?string $dsn,
+        public readonly ?array $tags,
     ) {
     }
 

@@ -83,6 +83,7 @@ class ConfigClassTest extends TestCase
                     enabled:              true # Resolved at compile time
                     pool:                 cache.app
                     ttl:                  3600
+                port:                 80
                 clients:
 
                     # Prototype
@@ -96,7 +97,6 @@ class ConfigClassTest extends TestCase
                     # Prototype
                     -                     []
                 extra:                []
-                port:                 80
 
             YAML, (new YamlReferenceDumper())->dumpNode($tree));
     }
@@ -124,11 +124,14 @@ class ConfigClassTest extends TestCase
             apiKey: 'secret',
             timeout: 60,
             ratio: 1.0,
+            debug: false,
+            dsn: null,
             mode: Mode::Safe,
             hosts: ['a.example.com', 'b.example.com'],
-            cache: new CacheConfig(ttl: 60),
-            logger: new LoggerConfig('acme'),
+            cache: new CacheConfig('cache.app', 60),
+            logger: new LoggerConfig('acme', 'info'),
             secondaryCache: null,
+            port: 'https',
             clients: [
                 'github' => new ClientConfig('github', 'https://api.github.com'),
                 'gitlab' => new ClientConfig('gitlab', 'https://gitlab.com', ['read']),
@@ -136,13 +139,12 @@ class ConfigClassTest extends TestCase
             fallbackModes: [Mode::Fast],
             ports: ['http' => [80, 8080]],
             extra: ['my-key' => ['any' => 'value']],
-            port: 'https',
         ), $config);
     }
 
     public function testDefaultsOfTheClassApplyWhenNothingIsConfigured()
     {
-        $this->assertEquals(new AcmeConfig('secret'), $this->process(AcmeConfig::class, [['api_key' => 'secret']]));
+        $this->assertEquals(self::createDefaultAcmeConfig('secret'), $this->process(AcmeConfig::class, [['api_key' => 'secret']]));
     }
 
     public function testMembersOfAnEnabledSectionAreRequired()
@@ -202,7 +204,7 @@ class ConfigClassTest extends TestCase
 
         $config = $this->process(EnvConfig::class, [['timeout' => 'env_123_TIMEOUT']]);
 
-        $this->assertNotEquals(new EnvConfig(), $config);
+        $this->assertNotEquals(new EnvConfig('', 30, 3), $config);
         $this->assertEquals($config, clone $config);
     }
 
@@ -256,9 +258,9 @@ class ConfigClassTest extends TestCase
 
     public function testShortcutsAreDeclaredWithAcceptAndWrap()
     {
-        $this->assertEquals(new ShortcutConfig(), $this->process(ShortcutConfig::class, [[]]));
+        $this->assertEquals(new ShortcutConfig(null, new CacheConfig('cache.app', 3600)), $this->process(ShortcutConfig::class, [[]]));
         $this->assertEquals(
-            new ShortcutConfig(['10.0.0.0/8'], new CacheConfig('cache.redis')),
+            new ShortcutConfig(['10.0.0.0/8'], new CacheConfig('cache.redis', 3600)),
             $this->process(ShortcutConfig::class, [['subnets' => '10.0.0.0/8', 'cache' => 'cache.redis']]),
         );
     }
@@ -282,7 +284,7 @@ class ConfigClassTest extends TestCase
 
         $config = (new Processor())->process($treeBuilder->buildTree(), [['cache' => ['ttl' => 10]]]);
 
-        $this->assertEquals(new CacheConfig(ttl: 10), (new ConfigClass(CacheConfig::class))->hydrate($config['cache'], 'acme.cache'));
+        $this->assertEquals(new CacheConfig('cache.app', 10), (new ConfigClass(CacheConfig::class))->hydrate($config['cache'], 'acme.cache'));
     }
 
     public function testClassThatContainsItselfIsRejected()
@@ -371,18 +373,20 @@ class ConfigClassTest extends TestCase
         ], (new Processor())->process($tree, $configs));
 
         $this->assertEquals(
-            new StorageConfig(new MemoryStoreConfig(), new MemcachedConfig(['a']), [new RedisConfig(port: 6380), new MemcachedConfig(['b'])]),
+            new StorageConfig(new MemoryStoreConfig(100), new MemcachedConfig(['a'], 11211), [new RedisConfig('localhost', 6380), new MemcachedConfig(['b'], 11211)]),
             $this->process(StorageConfig::class, $configs),
         );
     }
 
     public function testPolymorphicMemberDefaultsToTheTypeOfItsDefault()
     {
-        $this->assertEquals(new StorageConfig(new RedisConfig()), $this->process(StorageConfig::class, [['store' => ['redis' => []]]]));
+        $redis = new RedisConfig('localhost', 6379);
+
+        $this->assertEquals(new StorageConfig($redis, $redis, []), $this->process(StorageConfig::class, [['store' => ['redis' => []]]]));
 
         // the options set without a type are the ones of the type of the default
         $this->assertEquals(
-            new StorageConfig(new RedisConfig(), new RedisConfig('cache.local', 6380)),
+            new StorageConfig($redis, new RedisConfig('cache.local', 6380), []),
             $this->process(StorageConfig::class, [['store' => ['redis' => []], 'adapter' => ['host' => 'cache.local']], ['adapter' => ['port' => 6380]]]),
         );
     }
@@ -390,7 +394,7 @@ class ConfigClassTest extends TestCase
     public function testLaterConfigurationCanSelectAnotherType()
     {
         $this->assertEquals(
-            new StorageConfig(new RedisConfig(), new MemcachedConfig(['b'])),
+            new StorageConfig(new RedisConfig('localhost', 6379), new MemcachedConfig(['b'], 11211), []),
             $this->process(StorageConfig::class, [
                 ['store' => ['redis' => []], 'adapter' => ['type' => 'redis', 'host' => 'a']],
                 ['adapter' => ['type' => 'memcached', 'servers' => ['b']]],
@@ -456,7 +460,10 @@ class ConfigClassTest extends TestCase
             new \DateTimeImmutable('2026-01-01T00:00:00+00:00'),
             [new Dsn('redis', 'a')],
         ), $config);
-        $this->assertEquals(new ValueObjectConfig(), $this->process(ValueObjectConfig::class, [[]]));
+        $this->assertEquals(
+            new ValueObjectConfig(new Dsn('redis', 'localhost'), new Port(80), new \DateInterval('PT1H'), new \DateTimeZone('UTC'), null),
+            $this->process(ValueObjectConfig::class, [[]]),
+        );
     }
 
     public function testValueObjectsTellWhyAScalarIsInvalid()
@@ -488,7 +495,7 @@ class ConfigClassTest extends TestCase
             'routes' => [['path' => '/a', 'methods' => ['GET']], ['path' => '/b']],
         ]]);
 
-        $this->assertEquals(new RefinedConfig('app', sameSite: 'strict', secure: true, collection: \ArrayIterator::class, ports: ['http' => 80], scopes: ['read'], server: ['host' => 'example.com', 'port' => 8080], routes: [['path' => '/a', 'methods' => ['GET']], ['path' => '/b', 'methods' => []]]), $config);
+        $this->assertEquals(new RefinedConfig('app', 1, 50, 'strict', true, 'fast', \ArrayIterator::class, ['localhost'], ['host' => 'example.com', 'port' => 8080], ports: ['http' => 80], scopes: ['read'], routes: [['path' => '/a', 'methods' => ['GET']], ['path' => '/b', 'methods' => []]]), $config);
     }
 
     #[DataProvider('provideInvalidRefinedConfigs')]
@@ -529,11 +536,13 @@ class ConfigClassTest extends TestCase
         ]]);
 
         $this->assertEquals(new AttributeItemsConfig(
+            sameSite: 'strict',
+            limit: null,
+            ratio: 2.0,
+            anything: null,
             hosts: ['a.example.com'],
             clients: ['github' => new ClientConfig('github', 'https://api.github.com')],
             modes: [Mode::Safe],
-            sameSite: 'strict',
-            ratio: 2.0,
         ), $config);
     }
 
@@ -545,39 +554,58 @@ class ConfigClassTest extends TestCase
         $this->process(AttributeItemsConfig::class, [['same_site' => 'none']]);
     }
 
-    public function testAnObjectStatesOnlyTheMembersThatDifferFromTheirDefault()
+    public function testAnObjectStatesEveryMember()
     {
-        $this->assertSame(['api_key' => 'secret'], (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig('secret')));
-        $this->assertSame(['api_key' => 'secret'], (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig('secret', cache: new CacheConfig(ttl: 60), secondaryCache: new CacheConfig())));
-
         $this->assertSame([
             'api_key' => 'secret',
             'timeout' => 10,
+            'ratio' => 0.5,
+            'debug' => false,
+            'dsn' => null,
             'mode' => Mode::Safe,
+            'hosts' => ['localhost'],
             'cache' => ['pool' => 'cache.acme', 'ttl' => 3600],
-            'logger' => ['enabled' => true, 'channel' => 'acme'],
+            'logger' => ['enabled' => true, 'channel' => 'acme', 'level' => 'info'],
             'secondary_cache' => ['enabled' => false],
-            'clients' => ['main' => ['name' => 'main', 'base_uri' => 'https://example.com']],
+            'port' => 80,
+            'clients' => ['main' => ['name' => 'main', 'base_uri' => 'https://example.com', 'scopes' => []]],
+            'fallback_modes' => [],
+            'ports' => [],
+            'extra' => [],
         ], (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig(
             'secret',
             timeout: 10,
+            ratio: 0.5,
+            debug: false,
+            dsn: null,
             mode: Mode::Safe,
-            cache: new CacheConfig(pool: 'cache.acme'),
-            logger: new LoggerConfig('acme'),
+            hosts: ['localhost'],
+            cache: new CacheConfig('cache.acme', 3600),
+            logger: new LoggerConfig('acme', 'info'),
             secondaryCache: null,
+            port: 80,
             clients: ['main' => new ClientConfig('main', 'https://example.com')],
         )));
     }
 
-    public function testAnObjectDoesNotResetWhatAnotherFileSets()
+    public function testAnObjectSetsTheMembersItHoldsOverAnotherFileWhileAPartialObjectKeepsTheOthers()
     {
-        $config = $this->process(AcmeConfig::class, [
-            ['api_key' => 'secret', 'timeout' => 10, 'logger' => ['channel' => 'acme'], 'clients' => ['main' => ['base_uri' => 'https://example.com']]],
-            (new ConfigClass(AcmeConfig::class))->toArray(new AcmeConfig('other', ratio: 0.9, clients: ['main' => Partial::of(ClientConfig::class, scopes: ['read'])])),
-        ]);
+        $configClass = new ConfigClass(AcmeConfig::class);
+        $earlier = ['api_key' => 'secret', 'timeout' => 60, 'logger' => ['channel' => 'acme'], 'clients' => ['main' => ['base_uri' => 'https://example.com']]];
+
+        // an object holds every member, its defaults included, so the 30 it states overrides the 60 of the earlier file
+        $config = $this->process(AcmeConfig::class, [$earlier, $configClass->toArray(self::createDefaultAcmeConfig('other'))]);
 
         $this->assertSame('other', $config->apiKey);
-        $this->assertSame(10, $config->timeout);
+        $this->assertSame(30, $config->timeout);
+        $this->assertNull($config->logger);
+        // an empty map merges into the earlier one
+        $this->assertSame('https://example.com', $config->clients['main']->baseUri);
+
+        $config = $this->process(AcmeConfig::class, [$earlier, $configClass->toArray(Partial::of(AcmeConfig::class, apiKey: 'other', ratio: 0.9, clients: ['main' => Partial::of(ClientConfig::class, scopes: ['read'])]))]);
+
+        $this->assertSame('other', $config->apiKey);
+        $this->assertSame(60, $config->timeout);
         $this->assertSame(0.9, $config->ratio);
         $this->assertSame('acme', $config->logger->channel);
         $this->assertSame('https://example.com', $config->clients['main']->baseUri);
@@ -624,6 +652,11 @@ class ConfigClassTest extends TestCase
         $this->expectExceptionMessage('has no member "$timeOut", it has "$apiKey", "$timeout"');
 
         (new ConfigClass(AcmeConfig::class))->toArray(Partial::of(AcmeConfig::class, timeOut: 10));
+    }
+
+    private static function createDefaultAcmeConfig(string $apiKey): AcmeConfig
+    {
+        return new AcmeConfig($apiKey, 30, 0.5, false, null, Mode::Fast, ['localhost'], new CacheConfig('cache.app', 60), null, new CacheConfig('cache.app', 3600), 80);
     }
 
     /**

@@ -11,11 +11,15 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class RedisConfig implements StoreConfig
 {
     public function __construct(
-        public readonly string $host = 'localhost',
-        public readonly int $port = 6379,
+        #[Node(default: 'localhost')]
+        public readonly string $host,
+        #[Node(default: 6379)]
+        public readonly int $port,
     ) {
     }
 }

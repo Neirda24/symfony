@@ -21,14 +21,18 @@ final class LeafConfig
      * @param 'eu'|'us' $region
      */
     public function __construct(
-        public readonly bool $flag = false,
-        #[Node(min: 1, max: 120)]
-        public readonly int $timeout = 30,
-        public readonly Protocol $protocol = Protocol::Https,
-        public readonly \DateInterval $interval = new \DateInterval('PT1M'),
-        public readonly string $region = 'eu',
-        #[Node(cannotBeEmpty: true)]
-        public readonly string $name = 'default',
+        #[Node(default: false)]
+        public readonly bool $flag,
+        #[Node(min: 1, max: 120, default: 30)]
+        public readonly int $timeout,
+        #[Node(default: Protocol::Https)]
+        public readonly Protocol $protocol,
+        #[Node(default: 'PT1M')]
+        public readonly \DateInterval $interval,
+        #[Node(default: 'eu')]
+        public readonly string $region,
+        #[Node(cannotBeEmpty: true, default: 'default')]
+        public readonly string $name,
     ) {
     }
 }

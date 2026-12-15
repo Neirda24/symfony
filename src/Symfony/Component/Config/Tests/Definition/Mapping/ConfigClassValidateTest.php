@@ -76,9 +76,9 @@ class ConfigClassValidateTest extends TestCase
 
     public function testAValidationMethodMustBePublicAndStatic()
     {
-        $class = new class {
+        $class = new class(1) {
             public function __construct(
-                public readonly int $max = 1,
+                public readonly int $max,
             ) {
             }
 
@@ -96,9 +96,9 @@ class ConfigClassValidateTest extends TestCase
 
     public function testTheParametersOfAValidationMethodNameMembers()
     {
-        $class = new class {
+        $class = new class(1) {
             public function __construct(
-                public readonly int $max = 1,
+                public readonly int $max,
             ) {
             }
 

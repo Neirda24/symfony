@@ -9,7 +9,7 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\env;
 
 return [
     WebhookConfig::with(
-        noPrivateNetwork: new NoPrivateNetworkConfig(allowList: ['10.1.2.3']),
+        noPrivateNetwork: new NoPrivateNetworkConfig(subnets: null, allowList: ['10.1.2.3']),
         signatureFormat: SignatureFormat::Standard,
         routing: ['github' => RoutingConfig::with(secret: env('GITHUB_SECRET'))],
     ),

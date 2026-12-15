@@ -36,7 +36,7 @@ class PhpFileLoaderConfigObjectTest extends TestCase
         $container = $this->load('prod', 'base.php', 'override.php');
 
         $this->assertSame([
-            ['support_email' => 'help@example.com', 'mailboxes' => ['sales' => ['address' => 'sales@example.com']]],
+            ['support_email' => 'help@example.com', 'items_per_page' => 20, 'mailboxes' => ['sales' => ['address' => 'sales@example.com', 'quota' => 100]]],
             ['items_per_page' => 50],
             ['items_per_page' => '%env(int:ITEMS_PER_PAGE)%', 'mailboxes' => ['sales' => ['quota' => 500]]],
         ], $container->resolveEnvPlaceholders($container->getExtensionConfig('app'), '%%env(%s)%%'));
@@ -79,7 +79,7 @@ class PhpFileLoaderConfigObjectTest extends TestCase
         $settings = $container->get(SettingsConsumer::class)->settings;
 
         $this->assertSame(50, $settings->itemsPerPage);
-        $this->assertEquals(['sales' => new MailboxConfig('test@example.com')], $settings->mailboxes);
+        $this->assertEquals(['sales' => new MailboxConfig('test@example.com', 100)], $settings->mailboxes);
     }
 
     public function testAConfiguratorTakesTheObjectsOfItsEnvironment()
@@ -93,11 +93,20 @@ class PhpFileLoaderConfigObjectTest extends TestCase
         $this->assertSame(5, $container->get(SettingsConsumer::class)->settings->itemsPerPage);
     }
 
-    public function testTheDefaultsThatAnObjectStatesDoNotOverrideAnEarlierConfiguration()
+    public function testAnObjectOverridesAnEarlierConfigurationWithItsDefaultsWhileWithKeepsWhatItLeavesOut()
     {
         $container = $this->load('prod', 'explicit_defaults.php');
 
-        // the object cannot tell a default written on purpose from one left out
+        $this->assertSame(['support_email' => 'help@example.com', 'items_per_page' => 20, 'mailboxes' => ['sales' => ['address' => 'sales@example.com', 'quota' => 100]]], $container->getExtensionConfig('app')[1]);
+
+        $container->compile();
+        $settings = $container->get(SettingsConsumer::class)->settings;
+
+        $this->assertSame(20, $settings->itemsPerPage);
+        $this->assertSame(100, $settings->mailboxes['sales']->quota);
+
+        $container = $this->load('dev', 'explicit_defaults.php');
+
         $this->assertSame(['support_email' => 'help@example.com', 'mailboxes' => ['sales' => ['address' => 'sales@example.com']]], $container->getExtensionConfig('app')[1]);
 
         $container->compile();

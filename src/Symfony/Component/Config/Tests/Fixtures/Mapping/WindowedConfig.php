@@ -11,13 +11,16 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class WindowedConfig
 {
     public readonly string $label;
 
     public function __construct(
         ComputedConfig $window,
-        public readonly string $name = 'default',
+        #[Node(default: 'default')]
+        public readonly string $name,
     ) {
         $this->label = \sprintf('%s (%d ms)', $name, $window->milliseconds);
     }

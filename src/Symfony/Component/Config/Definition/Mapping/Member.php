@@ -21,6 +21,10 @@ use Symfony\Component\TypeInfo\Type;
  */
 final class Member
 {
+    /**
+     * @param bool  $hasDefault Whether the tree gives the member a default, which fills it when no configuration sets it
+     * @param mixed $default    The default of the member in the tree, the defaults of its members for a section
+     */
     public function __construct(
         public readonly string $name,
         public readonly string $key,

@@ -16,10 +16,12 @@ use Symfony\Component\Config\Definition\Attribute\Node;
 final class EnvConfig
 {
     public function __construct(
-        public readonly string $url = '',
-        public readonly int $timeout = 30,
-        #[Node(resolvesAtCompileTime: true)]
-        public readonly int $retries = 3,
+        #[Node(default: '')]
+        public readonly string $url,
+        #[Node(default: 30)]
+        public readonly int $timeout,
+        #[Node(resolvesAtCompileTime: true, default: 3)]
+        public readonly int $retries,
     ) {
     }
 }

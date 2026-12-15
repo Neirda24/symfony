@@ -14,8 +14,8 @@ namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 final class CollidingKeysConfig
 {
     public function __construct(
-        public readonly string $fooBar = '',
-        public readonly string $foo_bar = '',
+        public readonly string $fooBar,
+        public readonly string $foo_bar,
     ) {
     }
 }

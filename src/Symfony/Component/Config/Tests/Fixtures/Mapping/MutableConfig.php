@@ -11,9 +11,12 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class MutableConfig
 {
-    public string $name = 'default';
-    public ?int $limit = null;
+    #[Node(default: 'default')]
+    public string $name;
+    public ?int $limit;
     public static string $ignored = 'static';
 }

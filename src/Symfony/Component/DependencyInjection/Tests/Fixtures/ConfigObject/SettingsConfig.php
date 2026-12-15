@@ -24,8 +24,8 @@ final class SettingsConfig
     public function __construct(
         #[Node(info: 'The address that the users write to.')]
         public readonly string $supportEmail,
-        #[Node(min: 1, max: 200)]
-        public readonly int $itemsPerPage = 20,
+        #[Node(min: 1, max: 200, default: 20)]
+        public readonly int $itemsPerPage,
         #[Node(keyAttribute: 'name')]
         public readonly array $mailboxes = [],
     ) {

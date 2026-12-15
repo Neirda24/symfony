@@ -11,10 +11,13 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping\Plugin;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class X509Config implements AuthenticatorConfigInterface
 {
     public function __construct(
-        public readonly string $user = 'SSL_CLIENT_S_DN_Email',
+        #[Node(default: 'SSL_CLIENT_S_DN_Email')]
+        public readonly string $user,
     ) {
     }
 }

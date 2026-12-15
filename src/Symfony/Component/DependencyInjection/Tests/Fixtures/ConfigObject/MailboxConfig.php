@@ -11,14 +11,17 @@
 
 namespace Symfony\Component\DependencyInjection\Tests\Fixtures\ConfigObject;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
 use Symfony\Component\Config\Definition\Mapping\NotSet;
 use Symfony\Component\Config\Definition\Mapping\Partial;
 use Symfony\Component\Config\Loader\ParamConfigurator;
+
 final class MailboxConfig
 {
     public function __construct(
         public readonly string $address,
-        public readonly int $quota = 100,
+        #[Node(default: 100)]
+        public readonly int $quota,
     ) {
     }
 

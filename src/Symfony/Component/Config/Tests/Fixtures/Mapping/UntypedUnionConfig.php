@@ -14,7 +14,7 @@ namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 final class UntypedUnionConfig
 {
     public function __construct(
-        public readonly RedisConfig|MemcachedConfig $adapter = new RedisConfig(),
+        public readonly RedisConfig|MemcachedConfig $adapter,
     ) {
     }
 }

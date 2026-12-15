@@ -11,10 +11,13 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class MemoryStoreConfig implements StoreConfig
 {
     public function __construct(
-        public readonly int $limit = 100,
+        #[Node(default: 100)]
+        public readonly int $limit,
     ) {
     }
 }

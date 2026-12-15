@@ -11,11 +11,15 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class CacheConfig
 {
     public function __construct(
-        public readonly string $pool = 'cache.app',
-        public readonly int $ttl = 3600,
+        #[Node(default: 'cache.app')]
+        public readonly string $pool,
+        #[Node(default: 3600)]
+        public readonly int $ttl,
     ) {
     }
 }

@@ -198,7 +198,7 @@ class TypedConfigExtensionTest extends TestCase
         $other = new class extends AbstractExtension {
             public function prependExtension(ContainerConfigurator $configurator, ContainerBuilder $container): void
             {
-                $configurator->extension('api', new ApiConfig(url: 'https://prepended.example.com', retry: new RetryConfig()), true);
+                $configurator->extension('api', new ApiConfig('https://prepended.example.com', 443, Protocol::Https, new RetryConfig()), true);
             }
 
             public function getAlias(): string
@@ -213,8 +213,12 @@ class TypedConfigExtensionTest extends TestCase
         $container->loadFromExtension('api', ['port' => 8443]);
         (new MergeExtensionConfigurationPass())->process($container);
 
-        self::assertSame([['url' => 'https://prepended.example.com', 'retry' => ['enabled' => true]], ['port' => 8443]], $container->getExtensionConfig('api'));
-        self::assertEquals(new ApiConfig(url: 'https://prepended.example.com', port: 8443, retry: new RetryConfig()), $api->config);
+        // the instance states every member it holds, while the properties a RetryConfig leaves uninitialized take the defaults of the tree
+        self::assertSame([['url' => 'https://prepended.example.com', 'port' => 443, 'protocol' => Protocol::Https, 'retry' => ['enabled' => true], 'mirrors' => []], ['port' => 8443]], $container->getExtensionConfig('api'));
+        $retry = new RetryConfig();
+        $retry->max = 3;
+        $retry->codes = [503];
+        self::assertEquals(new ApiConfig('https://prepended.example.com', 8443, Protocol::Https, $retry), $api->config);
     }
 
     private function getFromDumpedContainer(ContainerBuilder $container, string $id, array $env): object

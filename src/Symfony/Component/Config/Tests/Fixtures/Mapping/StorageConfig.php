@@ -21,8 +21,8 @@ final class StorageConfig
     public function __construct(
         #[Node(types: ['memory' => MemoryStoreConfig::class, 'redis' => RedisConfig::class])]
         public readonly StoreConfig $store,
-        #[Node(types: ['redis' => RedisConfig::class, 'memcached' => MemcachedConfig::class], typeKey: 'type')]
-        public readonly RedisConfig|MemcachedConfig $adapter = new RedisConfig(),
+        #[Node(types: ['redis' => RedisConfig::class, 'memcached' => MemcachedConfig::class], typeKey: 'type', default: ['type' => 'redis'])]
+        public readonly RedisConfig|MemcachedConfig $adapter,
         #[Node(types: ['redis' => RedisConfig::class, 'memcached' => MemcachedConfig::class], typeKey: 'type')]
         public readonly array $fallbacks = [],
     ) {

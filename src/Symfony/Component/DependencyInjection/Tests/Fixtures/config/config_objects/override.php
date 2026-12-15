@@ -14,6 +14,6 @@ return [
         'items_per_page' => 50,
     ],
     'when@test' => [
-        'app' => ['mailboxes' => ['sales' => new MailboxConfig('test@example.com')]],
+        'app' => ['mailboxes' => ['sales' => new MailboxConfig('test@example.com', 100)]],
     ],
 ];

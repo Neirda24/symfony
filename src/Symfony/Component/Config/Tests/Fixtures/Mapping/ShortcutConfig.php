@@ -20,9 +20,9 @@ final class ShortcutConfig
      */
     public function __construct(
         #[Node(acceptAndWrap: ['string'])]
-        public readonly ?array $subnets = null,
+        public readonly ?array $subnets,
         #[Node(acceptAndWrap: ['string'], wrapKey: 'pool')]
-        public readonly CacheConfig $cache = new CacheConfig(),
+        public readonly CacheConfig $cache,
     ) {
     }
 }

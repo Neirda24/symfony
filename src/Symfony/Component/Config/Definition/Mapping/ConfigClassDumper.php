@@ -147,9 +147,9 @@ final class ConfigClassDumper
         $selected = array_keys(array_intersect_key($value, $types));
         $name = null !== $typeKey ? $value[$typeKey] ?? null : null;
 
-        if (null === $name && null !== $typeKey && $options && \is_object($member->default)) {
-            // options set next to the type key go to the type of the default object
-            $name = array_search($member->default::class, $types, true);
+        if (null === $name && null !== $typeKey && $options) {
+            // options set next to the type key go to the type of the default
+            $name = ConfigClass::getDefaultVariantName($member);
         }
 
         $name ??= 1 === \count($selected) ? $selected[0] : null;

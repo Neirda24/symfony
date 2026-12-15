@@ -181,7 +181,7 @@ class AbstractBundleTest extends TestCase
         $container = $this->createContainer($bundle);
         (new MergeExtensionConfigurationPass(['toggled_pool']))->process($container);
 
-        $this->assertEquals(new PoolConfig(), $bundle->config);
+        $this->assertEquals(new PoolConfig(10, new \DateTimeZone('UTC'), new \DateInterval('PT5M')), $bundle->config);
         $this->assertTrue($container->hasDefinition(PoolConfig::class));
     }
 

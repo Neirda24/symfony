@@ -23,10 +23,11 @@ final class PhpErrorsConfig
             info: 'Use the application logger instead of the PHP logger for logging PHP errors.',
             example: '"true" to use the default configuration: log all errors. "false" to disable. An integer bit field of E_* constants, or an array mapping E_* constants to log levels.',
             resolvesAtCompileTime: true,
+            default: true,
         )]
-        public readonly bool|int|array|null $log = true,
+        public readonly bool|int|array|null $log,
         #[Node(info: 'Throw PHP errors as \ErrorException instances. Enabled by default when debug is enabled.', resolvesAtCompileTime: true)]
-        public readonly ?bool $throw = null,
+        public readonly ?bool $throw,
     ) {
     }
 }

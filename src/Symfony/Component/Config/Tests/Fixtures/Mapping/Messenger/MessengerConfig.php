@@ -23,14 +23,14 @@ final class MessengerConfig
      * @param array<string, BusConfig>       $buses
      */
     public function __construct(
-        #[Node(singular: 'transport', keyAttribute: 'name')]
-        public readonly array $transports = [],
+        #[Node(singular: 'transport', keyAttribute: 'name', default: [])]
+        public readonly array $transports,
         #[Node(info: 'Transport name to send failed messages to (after all retries have failed).', resolvesAtCompileTime: true)]
-        public readonly ?string $failureTransport = null,
+        public readonly ?string $failureTransport,
         #[Node(resolvesAtCompileTime: true)]
-        public readonly ?string $defaultBus = null,
-        #[Node(singular: 'bus', keyAttribute: 'name')]
-        public readonly array $buses = ['messenger.bus.default' => new BusConfig()],
+        public readonly ?string $defaultBus,
+        #[Node(singular: 'bus', keyAttribute: 'name', default: ['messenger.bus.default' => new BusConfig([], false)])]
+        public readonly array $buses,
     ) {
         if (null === $defaultBus && \count($buses) > 1) {
             throw new \InvalidArgumentException('You must specify the "default_bus" if you define more than one bus.');

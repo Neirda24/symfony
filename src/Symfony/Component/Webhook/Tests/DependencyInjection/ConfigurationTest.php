@@ -103,7 +103,7 @@ class ConfigurationTest extends TestCase
         $configs = $container->getExtensionConfig('webhook');
 
         $this->assertSame([
-            ['no_private_network' => ['enabled' => true, 'allow_list' => ['10.1.2.3']], 'signature_format' => SignatureFormat::Standard, 'routing' => ['github' => ['secret' => '%env(GITHUB_SECRET)%']]],
+            ['no_private_network' => ['enabled' => true, 'subnets' => null, 'allow_list' => ['10.1.2.3']], 'signature_format' => SignatureFormat::Standard, 'routing' => ['github' => ['secret' => '%env(GITHUB_SECRET)%']]],
             ['message_bus' => 'webhook.bus', 'routing' => ['stripe' => ['service' => 'stripe.parser']]],
             ['no_private_network' => false, 'timestamp_tolerance' => '%env(int:WEBHOOK_TOLERANCE)%'],
         ], $container->resolveEnvPlaceholders($configs, '%%env(%s)%%'));

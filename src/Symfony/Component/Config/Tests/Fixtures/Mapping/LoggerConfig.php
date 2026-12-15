@@ -11,11 +11,14 @@
 
 namespace Symfony\Component\Config\Tests\Fixtures\Mapping;
 
+use Symfony\Component\Config\Definition\Attribute\Node;
+
 final class LoggerConfig
 {
     public function __construct(
         public readonly string $channel,
-        public readonly string $level = 'info',
+        #[Node(default: 'info')]
+        public readonly string $level,
     ) {
     }
 }

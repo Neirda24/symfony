@@ -22,10 +22,10 @@ final class BusConfig
      * @param list<string> $messages
      */
     public function __construct(
-        #[Node(singular: 'message', info: 'The classes or interfaces of the messages the application can dispatch on this bus, any message when empty.', resolvesAtCompileTime: true, acceptAndWrap: ['string'])]
-        public readonly array $messages = [],
-        #[Node(info: 'Whether the application gets the exception of the failing handler instead of a HandlerFailedException when it dispatches a message.', resolvesAtCompileTime: true)]
-        public readonly bool $unwrapExceptions = false,
+        #[Node(singular: 'message', info: 'The classes or interfaces of the messages the application can dispatch on this bus, any message when empty.', resolvesAtCompileTime: true, acceptAndWrap: ['string'], default: [])]
+        public readonly array $messages,
+        #[Node(info: 'Whether the application gets the exception of the failing handler instead of a HandlerFailedException when it dispatches a message.', resolvesAtCompileTime: true, default: false)]
+        public readonly bool $unwrapExceptions,
     ) {
     }
 }
