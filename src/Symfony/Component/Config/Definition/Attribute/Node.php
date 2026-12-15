@@ -32,8 +32,9 @@ final class Node
      * @param list<mixed>|null                                           $values                The values that the member accepts, like literal types in its PHPDoc
      * @param string|null                                                $listOf                The type of the items of a list, as a class, an enum or "string", "int", "float", "bool", "scalar" or "mixed"; the PHPDoc of the member is not read then
      * @param string|null                                                $mapOf                 The type of the items of a map with string keys, like $listOf
-     * @param array<string, class-string>|null                           $types                 The classes that a member typed with a union of classes, an interface or an abstract class accepts, by the key that selects them
+     * @param array<string, class-string>|class-string|null              $types                 The classes that a member typed with a union of classes, an interface or an abstract class accepts, by the key that selects them; an interface given alone leaves them to the ConfigClass instance
      * @param string|null                                                $typeKey               The key that names the selected class next to its options, as "type: redis" does; without it, the options are set under the key of the class
+     * @param bool                                                       $inline                Whether the keys of the types of a map are children of the node of the class, next to its other members, rather than of a node of the member
      * @param string|array{class-string, string}|null                    $factory               The static method of the class of the member that creates it from a scalar, "__construct" to call its constructor, or another static method
      * @param string|array{class-string, string}|\Closure|null           $normalize             A hook that rewrites, before the node normalizes them, the values that its parameter accepts
      * @param string|array{class-string, string}|\Closure|null           $configure             A hook that receives the node definition once it is derived, to complete it
@@ -59,8 +60,9 @@ final class Node
         public readonly ?array $values = null,
         public readonly ?string $listOf = null,
         public readonly ?string $mapOf = null,
-        public readonly ?array $types = null,
+        public readonly array|string|null $types = null,
         public readonly ?string $typeKey = null,
+        public readonly bool $inline = false,
         public readonly string|array|null $factory = null,
         public readonly string|array|\Closure|null $normalize = null,
         public readonly string|array|\Closure|null $configure = null,
