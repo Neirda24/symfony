@@ -49,6 +49,11 @@ class Route
     public function __construct(string $path, array $defaults = [], array $requirements = [], array $options = [], ?string $host = '', string|array $schemes = [], string|array $methods = [], ?string $condition = '')
     {
         $this->setPath($path);
+
+        if (\is_array($pathQuery = $this->getDefault('_query')) && \is_array($defaults['_query'] ?? null)) {
+            $defaults['_query'] = array_replace($pathQuery, $defaults['_query']);
+        }
+
         $this->addDefaults($defaults);
         $this->addRequirements($requirements);
         $this->setOptions($options);
@@ -109,6 +114,10 @@ class Route
     public function setPath(string $pattern): static
     {
         $pattern = $this->extractInlineDefaultsAndRequirements($pattern);
+
+        if (false !== $position = strpos($pattern, '?')) {
+            $pattern = $this->extractQuery($pattern, $position);
+        }
 
         // A pattern must start with a slash and must not have multiple slashes at the beginning because the
         // generated path for this route would be confused with a network path, e.g. '//domain.com/path'.
@@ -457,6 +466,27 @@ class Route
     {
         // a boolean is checked as http_build_query() writes it
         return \is_scalar($value) && preg_match('{^(?:'.$regex.')$}sDu', (string) (\is_bool($value) ? (int) $value : $value));
+    }
+
+    /**
+     * Turns the query of the path into "_query" requirements matching its exact values and "_query" defaults.
+     */
+    private function extractQuery(string $pattern, int $position): string
+    {
+        parse_str(substr($pattern, $position + 1), $query);
+
+        foreach ($query as $parameter => $value) {
+            if (!\is_string($value)) {
+                throw new \InvalidArgumentException(\sprintf('The query parameter "%s" in the path "%s" must have a single value.', $parameter, $pattern));
+            }
+
+            $this->requirements['_query['.$parameter.']'] = preg_quote($value);
+        }
+
+        $default = $this->getDefault('_query');
+        $this->setDefault('_query', array_replace(\is_array($default) ? $default : [], $query));
+
+        return substr($pattern, 0, $position);
     }
 
     private function extractInlineDefaultsAndRequirements(string $pattern): string
