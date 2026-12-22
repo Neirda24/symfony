@@ -347,6 +347,29 @@ class RouteTest extends TestCase
         yield 'invalid utf-8' => ['.', "\xFF", false];
     }
 
+    public function testQueryInPath()
+    {
+        $route = new Route('/index.php?page=products&q=a.b$', ['_query' => ['sort' => 'asc']]);
+
+        $this->assertSame('/index.php', $route->getPath());
+        $this->assertSame(['_query[page]' => 'products', '_query[q]' => 'a\\.b\\$'], $route->getRequirements());
+        $this->assertSame(['page' => 'products', 'q' => 'a.b$', 'sort' => 'asc'], $route->getDefault('_query'));
+
+        $route = new Route('/{slug<[a-z]+>?home}?preview=1');
+
+        $this->assertSame('/{slug}', $route->getPath());
+        $this->assertSame(['slug' => '[a-z]+', '_query[preview]' => '1'], $route->getRequirements());
+        $this->assertSame(['slug' => 'home', '_query' => ['preview' => '1']], $route->getDefaults());
+    }
+
+    public function testQueryInPathWithSeveralValues()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The query parameter "ids" in the path "/index.php?ids[]=1" must have a single value.');
+
+        new Route('/index.php?ids[]=1');
+    }
+
     public function testQueryRequirementWithoutName()
     {
         $this->expectException(\InvalidArgumentException::class);
